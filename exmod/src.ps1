@@ -774,7 +774,7 @@ function Write-ExmodTestTimes([string]$RunId, [string]$Root, $Tree, [string]$Lab
       $wasFiltered = $false
       $runJson = Join-Path $old.FullName 'run.json'
       if (Test-Path -LiteralPath $runJson) {
-        try { $wasFiltered = [bool](Get-Content -LiteralPath $runJson -Raw | ConvertFrom-Json).filtered } catch { }
+        try { $wasFiltered = [bool](Get-Content -LiteralPath $runJson -Raw -ErrorAction Stop | ConvertFrom-Json).filtered } catch { }
       }
       $kept[$wasFiltered]++
       if ($kept[$wasFiltered] -gt 60) { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue }
