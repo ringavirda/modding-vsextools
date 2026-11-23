@@ -125,6 +125,34 @@ function Get-ClientLogPath([string]$DataPath) {
   return Join-Path $DataPath "Logs/$(Split-Path $RepoRoot -Leaf)"
 }
 
+# Whether the workspace's exmod.workspace.json holds "devConfig": "coded". $false in a standalone
+# clone, with no such key, or when the file does not parse.
+function Test-DevConfigCoded {
+  $workspace = Get-ExmodWorkspaceRoot
+  if (-not $workspace) { return $false }
+  try { $json = Get-Content -LiteralPath (Join-Path $workspace 'exmod.workspace.json') -Raw | ConvertFrom-Json }
+  catch { return $false }
+  if (-not $json -or -not $json.PSObject.Properties['devConfig']) { return $false }
+  return "$($json.devConfig)" -eq 'coded'
+}
+
+# Under a workspace whose devConfig is "coded", renames <DataPath>/ModConfig/ex_values.json and
+# ex_recipes.json to <name>.prev, replacing an older .prev, so the game rewrites both from the code
+# at this start; every other file in the data folder stays. One line per file names it. -DryRun
+# prints the same lines as "would set aside" and renames nothing. -Keep, or a non-empty
+# $env:EXMOD_KEEP_CONFIG (the debug adapter has no flags), skips it. $DataPath is a path this
+# process can read; a missing ModConfig or file is skipped.
+function Reset-DevConfig([string]$DataPath, [switch]$Keep, [switch]$DryRun) {
+  if ($Keep -or $env:EXMOD_KEEP_CONFIG -or -not (Test-DevConfigCoded)) { return }
+  foreach ($name in 'ex_values.json', 'ex_recipes.json') {
+    $file = Join-Path (Join-Path $DataPath 'ModConfig') $name
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+    if ($DryRun) { Write-Host "devConfig: would set aside $file -> $name.prev"; continue }
+    Move-Item -LiteralPath $file -Destination "$file.prev" -Force
+    Write-Host "devConfig: set aside $file -> $name.prev"
+  }
+}
+
 # The .dotnet folder to use and provision into: $RepoRoot/.dotnet when it holds a dotnet muxer, else
 # the workspace root's when it holds one, else <provision root>/.dotnet, which may not exist yet.
 # No folder above the workspace root, or above $RepoRoot outside a workspace, is searched: the

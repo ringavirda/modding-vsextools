@@ -58,8 +58,23 @@ function Update-WindowsLaunch([System.Text.Json.Nodes.JsonObject]$Launch, [strin
 
   & {
     if ($clientExe) { Register-ClientGpuPreference $clientExe }
-    if ($dataWin) { Initialize-ClientSettings (Convert-WslPath $dataWin) }
+    if ($dataWin) {
+      Reset-DevConfig (Convert-WslPath $dataWin)
+      Initialize-ClientSettings (Convert-WslPath $dataWin)
+    }
   } *>&1 | ForEach-Object { Write-AdapterError "$_" }
+}
+
+# Runs Reset-DevConfig on the folder after --dataPath in a launch request's args, the Linux
+# adapter's counterpart of Update-WindowsLaunch, its output sent to stderr. The request is not
+# changed.
+function Reset-LaunchDevConfig([System.Text.Json.Nodes.JsonObject]$Launch) {
+  $gameArgs = $Launch['args']
+  if ($gameArgs -isnot [System.Text.Json.Nodes.JsonArray]) { return }
+  for ($i = 1; $i -lt $gameArgs.Count; $i++) {
+    if ("$($gameArgs[$i - 1])" -ne '--dataPath') { continue }
+    Reset-DevConfig "$($gameArgs[$i])" *>&1 | ForEach-Object { Write-AdapterError "$_" }
+  }
 }
 
 # The frame to send in place of one client-to-adapter message whose body is $Body (the bytes after
@@ -71,6 +86,7 @@ function ConvertTo-WindowsLaunchFrame([byte[]]$Body, [string]$WinStore) {
   if ($message -isnot [System.Text.Json.Nodes.JsonObject]) { return $null }
   if ("$($message['type'])" -ne 'request' -or "$($message['command'])" -ne 'launch') { return $null }
   if ($message['arguments'] -isnot [System.Text.Json.Nodes.JsonObject]) { return $null }
+  if (-not $WinStore) { Reset-LaunchDevConfig $message['arguments']; return $null }
   Update-WindowsLaunch $message['arguments'] $WinStore
   $options = [System.Text.Json.JsonSerializerOptions]::new()
   $options.Encoder = [System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
@@ -103,13 +119,14 @@ function Start-DebugAdapterRelay([string]$Program, [string]$WinStore) {
   # Latin-1 maps each byte to one char and back, so offsets here are byte offsets.
   $pending = ''
   $clientEnded = $false
+  $devConfig = Test-DevConfigCoded
   try {
     while ($true) {
       $read = $in.ReadAsync($buffer, 0, $buffer.Length)
       if ([System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]@($read, $toClient)) -eq 1) { break }
       $count = $read.Result
       if ($count -eq 0) { $clientEnded = $true; break }
-      if (-not $WinStore) {
+      if (-not $WinStore -and -not $devConfig) {
         $toAdapter.Write($buffer, 0, $count)
         $toAdapter.Flush()
         continue
@@ -191,7 +208,10 @@ game\<series>\Vintagestory.exe, run from that folder; each argument under the Li
 (~/.local/share/exmod) becomes the same path under the Windows store, and any other absolute Linux
 path its \\wsl.localhost path; WAYLAND_DISPLAY leaves the environment. Before that launch it
 registers the high-performance GPU for the exe and seeds a fresh --dataPath folder's settings, as
-`exmod client` does. Elsewhere on Linux it starts ~/.local/share/exmod/vsdbg/vsdbg and rewrites
+`exmod client` does. In a workspace whose exmod.workspace.json holds "devConfig": "coded", each
+launch also renames that folder's ModConfig/ex_values.json and ex_recipes.json to <name>.prev
+first, on Windows and on Linux (a note on stderr names each); EXMOD_KEEP_CONFIG=1 in the adapter's
+environment skips it. Elsewhere on Linux it starts ~/.local/share/exmod/vsdbg/vsdbg and rewrites
 nothing.
 
 A missing vsdbg prints one line naming `exmod provision vsdbg` and exits 1. EXMOD_VSDBG names a

@@ -172,7 +172,7 @@ function Invoke-WindowsClientProvision([string]$Version, [switch]$Force) {
 # missing pwsh.exe stops it the same way. $DataOpt is a Windows path or a Linux one. Exits with the
 # game's exit code; returns after printing under -DryRun.
 function Invoke-WindowsClientFromWsl([string]$Version, [string]$Configuration, [string]$ModsOpt,
-  [bool]$NoBuild, [string]$DataOpt, [bool]$Provision, [bool]$DryRun) {
+  [bool]$NoBuild, [string]$DataOpt, [bool]$Provision, [bool]$DryRun, [bool]$KeepConfig = $false) {
   $store = Get-WindowsUserStore
   if (-not $store) { Stop-Client 'exmod: Windows %LOCALAPPDATA% could not be read through cmd.exe; pass -Linux to run the Linux client.' }
   $dotnetWin = Get-WindowsProgram 'dotnet'
@@ -197,6 +197,7 @@ function Invoke-WindowsClientFromWsl([string]$Version, [string]$Configuration, [
   $dataWin = if (-not $DataOpt) { "$store\data\$(Get-ExmodProfile)" }
   elseif ($DataOpt -match '^[A-Za-z]:[\\/]') { $DataOpt }
   else { Convert-WslPath -ToWindows $DataOpt }
+  Reset-DevConfig (Convert-WslPath $dataWin) -Keep:$KeepConfig -DryRun:$DryRun
   if (-not $DryRun) { Initialize-ClientSettings (Convert-WslPath $dataWin) }
 
   $exe = "$slot\Vintagestory.exe"
@@ -228,7 +229,7 @@ function Invoke-WindowsClientFromWsl([string]$Version, [string]$Configuration, [
 # client from the user store's slot on the staged folder's share path on the system .NET runtime;
 # when that lacks the series' runtime it stops with one line.
 function Invoke-Client([string[]]$Argv) {
-  $positional = @(Get-Positional $Argv @('-Configuration', '-Mods', '-DataPath') @('-NoBuild', '-Provision', '-Software', '-DryRun', '-Linux'))
+  $positional = @(Get-Positional $Argv @('-Configuration', '-Mods', '-DataPath') @('-NoBuild', '-Provision', '-Software', '-DryRun', '-Linux', '-KeepConfig'))
   $versionArg = if ($positional.Count -gt 0) { $positional[0] } else { 'latest' }
   $version = Resolve-RunVersion $versionArg
 
@@ -240,10 +241,11 @@ function Invoke-Client([string[]]$Argv) {
   $software = Get-Flag $Argv '-Software'
   $dryRun = Get-Flag $Argv '-DryRun'
   $linux = Get-Flag $Argv '-Linux'
+  $keepConfig = Get-Flag $Argv '-KeepConfig'
 
   if (-not $OnWindows -and -not $IsMacOS -and -not $linux) {
     if (Test-WslInterop) {
-      Invoke-WindowsClientFromWsl $version $configuration $modsOpt $noBuild $dataOpt $provision $dryRun
+      Invoke-WindowsClientFromWsl $version $configuration $modsOpt $noBuild $dataOpt $provision $dryRun $keepConfig
       return
     }
     if ($env:WSL_DISTRO_NAME) {
@@ -252,6 +254,7 @@ function Invoke-Client([string[]]$Argv) {
   }
 
   $dataPath = if ($dataOpt) { $dataOpt } else { Get-ClientDataPath }
+  Reset-DevConfig $dataPath -Keep:$keepConfig -DryRun:$dryRun
   if (-not $dryRun) { Initialize-ClientSettings $dataPath }
   $share = if ($OnWindows) { Get-WslShare $RepoRoot } else { $null }
 
@@ -328,7 +331,7 @@ Add-ExmodCommand -Group run -Name client -Summary 'build, stage and launch the c
   param([string[]]$Argv) Invoke-Client $Argv
 } -Detail @'
 exmod client [latest|1.22|1.21|1.20] [-Configuration Debug] [-Mods <dir>[,...]] [-NoBuild]
-             [-DataPath <path>] [-Provision] [-Software] [-Linux] [-DryRun]
+             [-DataPath <path>] [-Provision] [-Software] [-Linux] [-KeepConfig] [-DryRun]
 
 Builds this checkout's mods for the series (unless -NoBuild), stages them the way `exmod stage`
 would, and runs the real client in the foreground, passing its exit code through. Never downloads a
@@ -372,10 +375,17 @@ client runs from the store's game/<series> only, on Windows' own .NET runtime.
   -Provision  fetch a client install for this series into the store, if none is usable yet
   -Software   Mesa's software renderer, for a GPU driver that hangs the game
   -Linux      in WSL, run the Linux client instead of the Windows one
+  -KeepConfig skip the devConfig reset below for this start
   -DryRun     print the program, its arguments and the environment it would set, one per line
               (program: , arg: , env: ), then for a Windows client the GPU preference its exe holds
               or would get (gpu: ), and exit 0 without building, staging, provisioning .NET,
               registering or launching
+
+When the exmod.workspace.json above the checkout holds "devConfig": "coded", each start first
+renames <data path>/ModConfig/ex_values.json and ex_recipes.json to <name>.prev (an older .prev is
+replaced), so the mods rewrite them from the code; one devConfig: line names each file, and -DryRun
+prints it as "would set aside" and renames nothing. Without the key, or outside a workspace, nothing
+changes. exmod server does the same on its data path.
 
 Without -Mods, this repo's runtime dependency mods (see `exmod provision mods`) are staged after
 its own, built or fetched first if needed.
@@ -390,7 +400,7 @@ its own, built or fetched first if needed.
 # itself: it just runs in the foreground and lets Ctrl+C reach it the ordinary way, which is how
 # the dedicated server saves and shuts down cleanly on its own.
 function Invoke-Server([string[]]$Argv) {
-  $positional = @(Get-Positional $Argv @('-Port', '-Configuration', '-Mods', '-DataPath', '-Seed', '-WorldType', '-WorldConfig') @('-NoBuild'))
+  $positional = @(Get-Positional $Argv @('-Port', '-Configuration', '-Mods', '-DataPath', '-Seed', '-WorldType', '-WorldConfig') @('-NoBuild', '-KeepConfig'))
   $versionArg = if ($positional.Count -gt 0) { $positional[0] } else { 'latest' }
   $version = Resolve-RunVersion $versionArg
 
@@ -402,6 +412,7 @@ function Invoke-Server([string[]]$Argv) {
   $seed = Get-Opt $Argv '-Seed' $null
   $worldType = Get-Opt $Argv '-WorldType' $null
   $worldPairs = @(Get-OptAll $Argv '-WorldConfig')
+  $keepConfig = Get-Flag $Argv '-KeepConfig'
   if ($null -ne $seed -or $null -ne $worldType -or $worldPairs.Count -gt 0) {
     $world = Get-WorldServerConfig $seed $worldType $worldPairs
     Test-WorldDataPathFresh $dataPath
@@ -409,6 +420,7 @@ function Invoke-Server([string[]]$Argv) {
 
   $serverDir = Resolve-SmokeServer $version
   $modsDest = Publish-RunMods $version $configuration $modsOpt $noBuild
+  Reset-DevConfig $dataPath -Keep:$keepConfig
 
   if ($world) {
     New-Item -ItemType Directory -Force -Path $dataPath | Out-Null
@@ -425,7 +437,7 @@ Add-ExmodCommand -Group run -Name server -Summary 'build, stage and run a dedica
   param([string[]]$Argv) Invoke-Server $Argv
 } -Detail @'
 exmod server [latest|1.22|1.21|1.20] [-Port <n>] [-Configuration Debug] [-Mods <dir>[,...]]
-             [-NoBuild] [-DataPath <path>] [-Seed <n>] [-WorldType standard|superflat]
+             [-NoBuild] [-KeepConfig] [-DataPath <path>] [-Seed <n>] [-WorldType standard|superflat]
              [-WorldConfig <key>=<value>]...
 
 Builds this checkout's mods for the series (unless -NoBuild), stages them the way `exmod stage`
@@ -439,6 +451,7 @@ not a throwaway boot.
               and its resolved dependencies
   -NoBuild    skip the build step; the mods must already be built
   -DataPath   persistent server data path (default: .gamedata/server)
+  -KeepConfig skip the workspace's devConfig reset (see `exmod client`) for this start
 
 Without -Mods, this repo's runtime dependency mods (see `exmod provision mods`) are staged after
 its own, built or fetched first if needed.
