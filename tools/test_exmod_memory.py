@@ -589,11 +589,11 @@ class MemoryTests(unittest.TestCase):
     ENTRY = {"heapGb": 20, "filterHeapGb": 15, "filterStartGb": 4}
 
     def test_a_filtered_run_takes_the_largest_recorded_peak_of_its_filter_plus_headroom(self):
-        # Fails if the ledger peak is ignored (the heavy filtered run takes 21), if the headroom is dropped (8 instead of 9),
+        # Fails if the ledger peak is ignored (the filtered run of an assembly with no filterHeapGb takes 21), if the headroom is dropped (8 instead of 9),
         # or if a row of another filter, an unfiltered row or a lower peak decides (30, 40 or 3.1).
         peaks = [{"peakGb": 3.1}, {"peakGb": 7.2}, {"peakGb": 5.0},
                  {"peakGb": 30, "filter": "G"}, {"peakGb": 40, "filtered": False}, {"peakGb": 50, "label": "1.22/B.Tests"}]
-        share, limit, _, source, _ = self.share("F", self.ENTRY, peaks, heavy=True)
+        share, limit, _, source, _ = self.share("F", {"heapGb": 20}, peaks)
         self.assertEqual(("9", "20"), (share, limit))
         self.assertEqual("recorded peak 7.2 GiB + 1", source)
 
@@ -626,10 +626,11 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(("16", "15", ""), (share, limit, retry))
 
     def test_the_count_reads_each_kind_of_term_and_a_bare_class_name(self):
-        # Fails if a kind of term is not counted, a test matched by two terms is counted twice, or the tests-per-GiB key is ignored.
+        # Fails if a kind of term is not counted, a test matched by two terms is counted twice, the tests-per-GiB key is
+        # ignored, or a trait term makes the filter uncounted (`One|exmod=codes` then starts at 4, not 7).
         names = [("A.Tests.One", f"A.Tests.One.T{i}") for i in range(30)] + [("A.Tests.Two", f"A.Tests.Two.Row(row: x{i})") for i in range(30)]
         entry = {**self.ENTRY, "filterTestsPerGb": 10}
-        filters = {"FullyQualifiedName~.One.": 7, "One": 7, "DisplayName~row: x": 7, "FullyQualifiedName=A.Tests.One.T3": 5,
+        filters = {"FullyQualifiedName~.One.": 7, "One": 7, "One|exmod=codes": 7, "DisplayName~row: x": 7, "FullyQualifiedName=A.Tests.One.T3": 5,
                    "FullyQualifiedName~.One.|One|DisplayName~row: x1": 9}
         for text, limit in filters.items():
             self.assertEqual(str(limit), self.share(text, entry, names=names)[1], text)
@@ -674,11 +675,12 @@ class MemoryTests(unittest.TestCase):
         return self.start(f"try {{ Get-ExmodTestShare 'A.Tests' $null $true '{filter_text}' }} catch {{ $_.Exception.Message }}").finish(30)
 
     def test_a_filtered_run_with_no_recorded_peak_takes_the_heap_it_starts_under_plus_headroom(self):
-        # Fails if the unfiltered size is taken for the filtered run (EXMOD_HEAVY=1 on a filter no part owns: 21, not 5).
+        # Fails if the unfiltered size is taken for the filtered run, or when `$useFilterLimit = $false` is back in the
+        # heavy branch (EXMOD_HEAVY=1 on a filter no part owns: 21 and no rerun, not 5 with a rerun under 20).
         share, limit, _, source, _ = self.share("F", self.ENTRY, [{"peakGb": None}])
         self.assertEqual(("5", "4", "heap 4 GiB + 1"), (share, limit, source))
-        share, limit, _, source, _ = self.share("DisplayName~x", self.ENTRY, heavy=True)
-        self.assertEqual(("21", "20", "heap 20 GiB + 1"), (share, limit, source))
+        share, limit, retry, source, retry_limit = self.share("DisplayName~x", self.ENTRY, heavy=True)
+        self.assertEqual(("5", "4", "21", "20", "heap 4 GiB + 1"), (share, limit, retry, retry_limit, source))
         share, _, _, source, _ = self.share("F", self.ENTRY, filtered=False)
         self.assertEqual(("21", "configured heap"), (share, source))
 

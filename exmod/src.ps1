@@ -550,8 +550,9 @@ function Get-ExmodTestNames([string]$Project) {
 }
 
 # The number of tests of the newest recorded run of $Project (Get-ExmodTestNames) that $Filter matches, or $null when the
-# filter is not `|`-joined `FullyQualifiedName~`, `FullyQualifiedName=` and `DisplayName~` terms or bare class names, or
-# no names are recorded. A display name that starts with its class and a dot is the fully qualified name, else the
+# filter is not `|`-joined `FullyQualifiedName~`, `FullyQualifiedName=` and `DisplayName~` terms, bare class names and
+# trait terms, has trait terms only, or no names are recorded. A trait term (`<property>=<value>` of any other property)
+# adds nothing to the count, as the recorded names carry no traits. A display name that starts with its class and a dot is the fully qualified name, else the
 # fully qualified name is the class, a dot and the display name; `=` matches it whole or up to the display name's `(`,
 # `~` ignores case, and a bare name is a `FullyQualifiedName~` term.
 function Get-ExmodFilterTestCount([string]$Project, [string]$Filter) {
@@ -560,8 +561,9 @@ function Get-ExmodFilterTestCount([string]$Project, [string]$Filter) {
   foreach ($t in ($Filter -split '\|')) {
     if ($t -match '^\s*(FullyQualifiedName|DisplayName)\s*([~=])\s*([^()&|!~=]+?)\s*$') { $terms += [pscustomobject]@{ Prop = $Matches[1]; Op = $Matches[2]; Value = $Matches[3] } }
     elseif ($t -match '^\s*([^()&|!~=\s]+)\s*$') { $terms += [pscustomobject]@{ Prop = 'FullyQualifiedName'; Op = '~'; Value = $Matches[1] } }
-    else { return $null }
+    elseif ($t -notmatch '^\s*(?!(?:FullyQualifiedName|DisplayName|Name)\b)[\w.]+\s*=\s*[^()&|!~=]+?\s*$') { return $null }
   }
+  if (-not $terms) { return $null }
   $names = Get-ExmodTestNames $Project
   if ($null -eq $names) { return $null }
   $count = 0
@@ -637,10 +639,11 @@ function Get-ExmodTestShare([string]$Project, $PartHeapGb, [bool]$Filtered, [str
 # The configured memory a test unit takes, before any recorded peak: { ShareGb; LimitGb; FilterLimitGb; HeavyGb; RetryLimitGb; RetryShareGb }. ShareGb is the whole GiB taken
 # from the budget; LimitGb the GC heap limit the host runs under, or $null for none; FilterLimitGb and HeavyGb are set only
 # when the run is under the filter limit, as that limit and as the limit EXMOD_HEAVY=1 would run it under. RetryLimitGb
-# and RetryShareGb are set only when the run starts under a limit below `filterHeapGb` (Get-ExmodFilterStart): the filter limit it reruns under after an
-# OutOfMemoryException and that rerun's share. StartSource, set when the run is under the filter limit, says where the limit came from. Under EXMOD_HEAVY=1 a filtered run takes the largest `heapGb` of the
-# partition parts its filter can reach (Get-ExmodFilterReachGb), or the filter share when that is no more than the
-# start limit; a filter that cannot be shown to miss a heavier part takes the assembly's whole heap.
+# and RetryShareGb are set only when the run starts under a limit below the one it may rerun under after an
+# OutOfMemoryException: that limit and that rerun's share. StartSource, set when the run is under the filter limit, says
+# where the limit came from. A filtered run starts under the limit Get-ExmodFilterStart chooses and may rerun under
+# `filterHeapGb`; under EXMOD_HEAVY=1 it may rerun under the largest `heapGb` of the partition parts its filter can reach
+# (Get-ExmodFilterReachGb), or under the whole heap when the filter cannot be shown to miss a heavier part.
 # $Project: the test assembly. $PartHeapGb: the partition's own `heapGb`, or $null. $Filtered: the run has -Filter.
 # $Filter: the run's -Filter expression, or $null. A filter that names one setup row (Test-ExmodRowFilter) of an assembly
 # with `rowHeapGb` starts under that limit whatever EXMOD_HEAVY says, with `filterHeapGb` as the rerun limit when it is higher.
@@ -653,19 +656,17 @@ function Get-ExmodConfiguredTestShare([string]$Project, $PartHeapGb, [bool]$Filt
     return [pscustomobject]@{ ShareGb = $row + $ExmodHostOverheadGb; LimitGb = $row; FilterLimitGb = $row; HeavyGb = $heap; RetryLimitGb = $retry; RetryShareGb = $(if ($retry) { $retry + $ExmodHostOverheadGb }) }
   }
   $useFilterLimit = $Filtered -and $mem -and $null -ne $mem.FilterHeapGb
+  $heavyGb = $null
   if ($useFilterLimit -and $env:EXMOD_HEAVY -eq '1') {
-    $start = if ($null -ne $mem.FilterStartGb) { $mem.FilterStartGb } else { $mem.FilterHeapGb }
     $reach = Get-ExmodFilterReachGb $Project $Filter
-    if ($null -ne $reach -and $reach -le $start) { $useFilterLimit = $true }
-    else {
-      $useFilterLimit = $false
-      if ($null -ne $reach) { $heap = $reach }
-    }
+    if ($null -ne $reach) { $heap = $reach }
+    $heavyGb = $heap
   }
   if ($useFilterLimit) {
     $chosen = Get-ExmodFilterStart $Project $Filter $mem
     $start = $chosen.Gb
-    $retry = if ($start -lt $mem.FilterHeapGb) { $mem.FilterHeapGb } else { $null }
+    $larger = if ($null -ne $heavyGb) { $heavyGb } else { $mem.FilterHeapGb }
+    $retry = if ($start -lt $larger) { $larger } else { $null }
     return [pscustomobject]@{ ShareGb = $start + $ExmodHostOverheadGb; LimitGb = $start; FilterLimitGb = $start; HeavyGb = $heap; RetryLimitGb = $retry; RetryShareGb = $(if ($retry) { $retry + $ExmodHostOverheadGb }); StartSource = $chosen.Source }
   }
   if ($null -eq $heap) {
@@ -1820,7 +1821,7 @@ function Invoke-Test([string[]]$Argv) {
             $line = 'zero tests discovered'
           }
 
-          if (-not $ok -and $null -ne $item.Share.FilterLimitGb -and ($out | Select-String -Pattern 'OutOfMemoryException' -Quiet)) {
+          if (-not $ok -and $null -ne $item.Share.FilterLimitGb -and $env:EXMOD_HEAVY -ne '1' -and ($out | Select-String -Pattern 'OutOfMemoryException' -Quiet)) {
             $line = "$(($line | Out-String).Trim()) (ran under the $limitGb GiB filter limit; EXMOD_HEAVY=1 runs it under $($item.Share.HeavyGb) GiB)"
           }
 
@@ -1986,12 +1987,14 @@ starts, waiting when the budget is held, and gives it back when it ends; the uni
 The manifest's `testMemory` is { "<assembly>": { "heapGb": n, "filterHeapGb": m, "filterStartGb": k, "filterTestsPerGb": t } } (whole numbers, at least 1;
 filterHeapGb, filterStartGb and filterTestsPerGb optional, t default 100): the host runs under a GC heap limit of heapGb (DOTNET_GCHeapHardLimit, passed as `dotnet test -e`) and its
 share is heapGb + 1 GiB. A partition may carry its own `heapGb`. A -Filter run of an assembly with filterHeapGb runs under
-that limit, and under heapGb with EXMOD_HEAVY=1; when it fails with an OutOfMemoryException its result line says so.
+that limit; when it fails with an OutOfMemoryException its result line says so. With EXMOD_HEAVY=1 it starts under the
+same limit and, when its output shows an OutOfMemoryException, reruns once under the heapGb of the parts its filter can
+reach (the assembly's when that cannot be shown) when that is above the starting limit.
 With filterStartGb too, a -Filter run starts under a limit of at least filterStartGb (share the limit + 1 GiB) and, when its output
 shows an OutOfMemoryException, reruns once under filterHeapGb when the limit is below it. The limit is ceil(peak) + 1 of the largest peak
 recorded for the same assembly and filter text, rows that reached their own limit less 0.5 GiB left out, at most filterHeapGb; with no peak,
 filterStartGb plus ceil(tests the filter matches / filterTestsPerGb) for a filter of FullyQualifiedName~, FullyQualifiedName= and DisplayName~
-terms or bare class names, counted in the newest test names kept under ~/.cache/exmod/test-times; any other filter starts at filterStartGb. While a host runs, its process tree's resident memory is
+terms or bare class names (a trait term such as exmod=codes counts nothing), counted in the newest test names kept under ~/.cache/exmod/test-times; any other filter starts at filterStartGb. While a host runs, its process tree's resident memory is
 sampled every EXMOD_MEMORY_SAMPLE_MS (3000) ms on Linux; the `released` line ends with `, peak <p> GiB`, and one JSON
 line per run (label, filtered, filter, shareGb, limitGb, peakGb, seconds, exit, time) is appended to $EXMOD_MEMORY_LOG
 (~/.cache/exmod/memory-peaks.jsonl).

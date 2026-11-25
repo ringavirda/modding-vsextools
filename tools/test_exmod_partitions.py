@@ -426,39 +426,50 @@ class PartitionTests(unittest.TestCase):
         self.assertNotIn("!~", filters[1] + filters[2], out)
         self.assertIn("(rest 10, walks 3, worlds 3)", out)
 
-    def test_a_filtered_run_takes_the_filter_limit_and_the_heavy_flag_the_heap_limit(self):
-        # Fails when EXMOD_HEAVY is ignored: the heavy run then still takes filterHeapGb + 1.
-        m = manifest(heap=8, filter_heap=3)
-        out, _, _, _ = run_pwsh("", args="'-Filter', 'FullyQualifiedName~.Other.'", manifest=m)
-        self.assertRegex(out, r"memory: 1\.22/A\.Tests took 4 GiB of 54")
-        self.assertEqual(["DOTNET_GCHeapHardLimit=0x%X" % (3 << 30)], [a[a.index("-e") + 1] for a in RUNS])
-        out, _, _, _ = run_pwsh("", {"EXMOD_HEAVY": "1"}, args="'-Filter', 'FullyQualifiedName~.Other.'", manifest=m)
-        self.assertRegex(out, r"memory: 1\.22/A\.Tests took 9 GiB of 54")
-        self.assertEqual(["DOTNET_GCHeapHardLimit=0x%X" % (8 << 30)], [a[a.index("-e") + 1] for a in RUNS])
-
-    def test_a_heavy_filtered_run_books_what_the_parts_its_filter_reaches_need(self):
-        # Fails when EXMOD_HEAVY=1 books the whole heap whatever the filter reaches (the worlds run takes 21 not 5), when a term
-        # that contains no part's value is taken as reaching only one part (the bare `Walk` run takes 6, not 21), or when
-        # one reached heavy part is missed in a `|` union (the worlds-and-walks run takes 6), or when a negated term is read as reaching its part.
-        m = manifest(heap=20, filter_heap=15, filter_start=4, part_heaps=(20, 4, 15))
+    def test_a_heavy_filtered_run_starts_under_the_filter_start_and_reruns_once_under_the_heap_after_an_oom(self):
+        # Fails when `$useFilterLimit = $false` is back in the heavy branch (the heavy run starts under 12 GiB), when the
+        # rerun takes filterHeapGb under EXMOD_HEAVY=1 (8, not 12), when a second rerun is made, or when the EXMOD_HEAVY
+        # condition on the filter limit hint is dropped.
+        args = "'-Filter', 'FullyQualifiedName~.Other.'"
         limit = lambda g: "DOTNET_GCHeapHardLimit=0x%X" % (g << 30)
-        for filt, took, lim in (("FullyQualifiedName~.World.One", 5, 4),
-                                ("FullyQualifiedName~.Mod.Tests.WalkA.One", 21, 20),
-                                ("FullyQualifiedName~Walk", 21, 20),
-                                ("FullyQualifiedName~.World.One|FullyQualifiedName~.WalkB.One", 21, 20),
-                                ("FullyQualifiedName~.World.One|FullyQualifiedName~.Other.", 21, 20),
-                                ("FullyQualifiedName!~.World.One", 21, 20),
-                                ("FullyQualifiedName~.World.One&FullyQualifiedName!~.Two", 21, 20)):
-            out, _, _, _ = run_pwsh("", {"EXMOD_HEAVY": "1"}, args="'-Filter', '%s'" % filt, manifest=m)
-            self.assertRegex(out, r"memory: 1\.22/A\.Tests took %d GiB of 54" % took, filt + "\n" + out)
-            self.assertEqual([limit(lim)], [a[a.index("-e") + 1] for a in RUNS], filt)
+        m = manifest(heap=12, filter_heap=8, filter_start=3)
+        heavy = {"EXMOD_HEAVY": "1"}
+        out, _, _, _ = run_pwsh("", heavy, args=args, manifest=m)
+        self.assertEqual([limit(3)], [a[a.index("-e") + 1] for a in RUNS], out)
+        self.assertRegex(out, r"memory: 1\.22/A\.Tests took 4 GiB of 54")
+        out, _, _, _ = run_pwsh("", {**heavy, "TEST_OOM_AT": "3"}, args=args, manifest=m)
+        self.assertEqual([limit(3), limit(12)], [a[a.index("-e") + 1] for a in RUNS], out)
+        self.assertIn("memory: 1.22/A.Tests ran out of memory under 3 GiB, retrying once under 12 GiB", out)
+        self.assertRegex(out, r"memory: 1\.22/A\.Tests took 13 GiB of 54")
+        self.assertIn("PASS  1.22/A.Tests", out)
+        out, _, _, _ = run_pwsh("", {**heavy, "TEST_OOM": "1"}, args=args, manifest=m)
+        self.assertEqual([limit(3), limit(12)], [a[a.index("-e") + 1] for a in RUNS], out)
+        self.assertEqual(1, out.count("retrying once"), out)
+        self.assertNotIn("filter limit", out)
 
-    def test_a_heavy_filtered_run_of_a_part_heavier_than_the_filter_share_books_that_part_not_the_whole_heap(self):
-        # Fails when the booked heap is the assembly's (21) or the filter share (5) instead of the reached part's 9.
-        m = manifest(heap=20, filter_heap=15, filter_start=4, part_heaps=(20, 9, 15))
-        out, _, _, _ = run_pwsh("", {"EXMOD_HEAVY": "1"}, args="'-Filter', 'FullyQualifiedName~.World.One'", manifest=m)
-        self.assertRegex(out, r"memory: 1\.22/A\.Tests took 10 GiB of 54")
-        self.assertEqual(["DOTNET_GCHeapHardLimit=0x%X" % (9 << 30)], [a[a.index("-e") + 1] for a in RUNS])
+    def test_a_heavy_filtered_run_reruns_under_what_the_parts_its_filter_reaches_need(self):
+        # Fails when the heavy rerun takes the whole heap whatever the filter reaches (the worlds run reruns under 20, not
+        # 9), when a term that contains no part's value is taken as reaching only one part (the bare `Walk` run reruns
+        # under 9, not 20), when one reached heavy part is missed in a `|` union, or when a negated term is read as
+        # reaching its part.
+        m = manifest(heap=20, filter_heap=8, filter_start=4, part_heaps=(20, 9, 15))
+        limit = lambda g: "DOTNET_GCHeapHardLimit=0x%X" % (g << 30)
+        for filt, rerun in (("FullyQualifiedName~.World.One", 9),
+                            ("FullyQualifiedName~Tests.WalkA.One", 20),
+                            ("FullyQualifiedName~Walk", 20),
+                            ("FullyQualifiedName~.World.One|FullyQualifiedName~.WalkB.One", 20),
+                            ("FullyQualifiedName~.World.One|FullyQualifiedName~.Other.", 20),
+                            ("FullyQualifiedName!~.World.One", 20),
+                            ("FullyQualifiedName~.World.One&FullyQualifiedName!~.Two", 20)):
+            out, _, _, _ = run_pwsh("", {"EXMOD_HEAVY": "1", "TEST_OOM": "1"}, args="'-Filter', '%s'" % filt, manifest=m)
+            self.assertEqual([limit(4), limit(rerun)], [a[a.index("-e") + 1] for a in RUNS], filt + "\n" + out)
+
+    def test_a_heavy_filtered_run_whose_part_is_no_heavier_than_its_start_is_not_rerun(self):
+        # Fails when the rerun is made though the reached part's 4 GiB is not above the start limit of 4.
+        m = manifest(heap=20, filter_heap=15, filter_start=4, part_heaps=(20, 4, 15))
+        out, _, _, _ = run_pwsh("", {"EXMOD_HEAVY": "1", "TEST_OOM": "1"}, args="'-Filter', 'FullyQualifiedName~.World.One'",
+                                manifest=m)
+        self.assertEqual(["DOTNET_GCHeapHardLimit=0x%X" % (4 << 30)], [a[a.index("-e") + 1] for a in RUNS], out)
 
     def test_an_unfiltered_heavy_run_still_books_each_part_its_own_heap(self):
         # Fails when the heavy reach rule is applied to a run with no filter.
@@ -496,14 +507,12 @@ class PartitionTests(unittest.TestCase):
         self.assertEqual(1, out.count("retrying once"), out)
         self.assertIn("(ran under the 8 GiB filter limit; EXMOD_HEAVY=1 runs it under 12 GiB)", out)
 
-    def test_a_filter_start_run_that_fails_for_another_reason_is_not_retried_and_heavy_skips_it(self):
-        # Fails when the retry fires on any failure (the plain failure is run twice) or EXMOD_HEAVY=1 still starts under filterStartGb.
+    def test_a_filter_start_run_that_fails_for_another_reason_is_not_retried(self):
+        # Fails when the retry fires on any failure (the plain failure is run twice).
         args = "'-Filter', 'FullyQualifiedName~.Other.'"
         m = manifest(heap=12, filter_heap=8, filter_start=3)
         out, _, _, _ = run_pwsh("", {"TEST_FAIL": "Mod.Tests.Other.One"}, args=args, manifest=m)
         self.assertEqual(1, len(RUNS), out)
-        out, _, _, _ = run_pwsh("", {"EXMOD_HEAVY": "1"}, args=args, manifest=m)
-        self.assertEqual(["DOTNET_GCHeapHardLimit=0x%X" % (12 << 30)], [a[a.index("-e") + 1] for a in RUNS], out)
 
     def test_a_filter_start_gb_that_is_not_a_whole_number_above_zero_is_refused(self):
         # Fails when Get-ExmodTestMemory does not validate filterStartGb.
