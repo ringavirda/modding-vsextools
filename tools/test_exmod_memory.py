@@ -139,7 +139,7 @@ class MemoryTests(unittest.TestCase):
         # Fails if the files are opened with FileShare.Read (both runspaces of the process hold their share at once).
         body = ("$lock = ${function:Lock-ExmodMemory}.ToString(); $unlock = ${function:Unlock-ExmodMemory}.ToString(); "
                 "1..2 | ForEach-Object -Parallel { ${function:Lock-ExmodMemory} = $using:lock; "
-                "${function:Unlock-ExmodMemory} = $using:unlock; $r = Lock-ExmodMemory 2 \"u$_\" 6>$null; "
+                "${function:Unlock-ExmodMemory} = $using:unlock; $r = Lock-ExmodMemory 2 \"u$_\" -HoldFile '' 6>$null; "
                 "Write-Output \"in $_ $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())\"; Start-Sleep -Seconds 2; "
                 "Write-Output \"out $_ $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())\"; "
                 "Unlock-ExmodMemory $r 6>$null } -ThrottleLimit 2")
