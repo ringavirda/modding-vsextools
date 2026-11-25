@@ -131,8 +131,9 @@ LOGS = []  # the text of each host log of the last run_pwsh
 EXITS = []  # the exit code of the last run_pwsh's pwsh process
 
 
-def run_pwsh(body, env_extra=None, args="", manifest=MANIFEST, stub=STUB, runlog=None):
-    """runlog: lines written to the run log before the run, each a dict (its "{repo}" values become the checkout's
+def run_pwsh(body, env_extra=None, args="", manifest=MANIFEST, stub=STUB, runlog=None, peaklog=None):
+    """peaklog: dicts written to the memory log before the run, one line each, with no spaces, as exmod writes them.
+    runlog: lines written to the run log before the run, each a dict (its "{repo}" values become the checkout's
     path) or a raw string; EXMOD_RUN_LOG names that file."""
     assert PWSH
     with tempfile.TemporaryDirectory() as d:
@@ -145,6 +146,8 @@ def run_pwsh(body, env_extra=None, args="", manifest=MANIFEST, stub=STUB, runlog
         argv = os.path.join(d, "argv.log")
         env = exmod_env(os.path.join(d, "local"), TEST_REPO=repo, TEST_STUB=stubpath, TEST_ORDER=order,
                         TEST_ARGV=argv, **(env_extra or {}))
+        if peaklog is not None:
+            touch(env["EXMOD_MEMORY_LOG"], "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in peaklog))
         if runlog is not None:
             env["EXMOD_RUN_LOG"] = os.path.join(d, "seeded-runs.jsonl")
             with open(env["EXMOD_RUN_LOG"], "w") as f:
@@ -435,6 +438,23 @@ class PartitionTests(unittest.TestCase):
         self.assertIn("!~", filters[0], out)
         self.assertNotIn("!~", filters[1] + filters[2], out)
         self.assertIn("(rest 10, walks 3, worlds 3)", out)
+
+    def test_the_unit_whose_unfiltered_runs_took_longest_starts_first_whatever_its_share(self):
+        # Fails when the units are ordered by share alone (walks, the largest share, starts first), when a filtered or
+        # a red run is counted or the longest of the five is taken for their median (walks starts first), or when all
+        # of a label's runs are counted instead of its last five (worlds starts last).
+        row = lambda part, s, **kw: {"label": f"1.22/A.Tests/{part}", "filtered": False, "seconds": s, "exit": 0, **kw}
+        log = ([row("worlds", 10)] * 6 + [row("worlds", 300)] * 5
+               + [row("walks", 100)] * 2 + [row("walks", 5000)] + [row("walks", 100)] * 2
+               + [row("walks", 5000, filtered=True)] * 5 + [row("walks", 5000, exit=1)] * 5
+               + [row("rest", 900)] * 5)
+        out, _, _, _ = run_pwsh("", {"EXMOD_MEMORY_GB": "12"}, manifest=manifest(heap=2, part_heaps=(9, 6, 6)),
+                                peaklog=log)
+        filters = [a[a.index("--filter") + 1] for a in RUNS]
+        self.assertEqual(3, len(filters), out)
+        self.assertIn("!~", filters[0], out)
+        self.assertEqual(["FullyQualifiedName~.World.", "FullyQualifiedName~.WalkA.|FullyQualifiedName~.WalkB."],
+                         filters[1:], out)
 
     def test_a_heavy_filtered_run_starts_under_the_filter_start_and_reruns_once_under_the_heap_after_an_oom(self):
         # Fails when `$useFilterLimit = $false` is back in the heavy branch (the heavy run starts under 12 GiB), when the

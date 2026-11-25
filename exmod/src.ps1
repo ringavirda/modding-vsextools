@@ -507,6 +507,38 @@ function Get-ExmodFilterPeakGb([string]$Project, [string]$Filter) {
   catch { return $null }
 }
 
+# For each of $Labels, the median `seconds` of its last 5 unfiltered runs that exited 0 in $EXMOD_MEMORY_LOG (its last
+# 8 MiB), as a hashtable by label. A label with no such run, or every label when the log cannot be read, has no entry.
+function Get-ExmodRecordedSeconds([string[]]$Labels) {
+  $found = @{}
+  $log = if ($env:EXMOD_MEMORY_LOG) { $env:EXMOD_MEMORY_LOG } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.cache/exmod/memory-peaks.jsonl' }
+  try {
+    $fs = [System.IO.File]::Open($log, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+      $from = [Math]::Max(0L, $fs.Length - 8388608)
+      [void]$fs.Seek($from, [System.IO.SeekOrigin]::Begin)
+      $text = [System.IO.StreamReader]::new($fs, [System.Text.Encoding]::UTF8).ReadToEnd()
+    }
+    finally { $fs.Dispose() }
+    $lines = $text.Split("`n")
+    $seen = @{}
+    for ($i = $lines.Count - 1; $i -ge $(if ($from -gt 0) { 1 } else { 0 }); $i--) {
+      if (-not $lines[$i].Contains('"filtered":false')) { continue }
+      try { $row = $lines[$i] | ConvertFrom-Json } catch { continue }
+      $label = "$($row.label)"
+      if ($label -cnotin $Labels -or $row.exit -ne 0 -or $null -eq $row.seconds) { continue }
+      if (-not $seen.ContainsKey($label)) { $seen[$label] = [System.Collections.Generic.List[double]]::new() }
+      if ($seen[$label].Count -lt 5) { $seen[$label].Add([double]$row.seconds) }
+    }
+    foreach ($label in $seen.Keys) {
+      $sorted = @($seen[$label] | Sort-Object)
+      $found[$label] = $sorted[[int][Math]::Floor($sorted.Count / 2)]
+    }
+  }
+  catch { }
+  return $found
+}
+
 # The folder of the per-test files: $EXMOD_TIMES_DIR, else ~/.cache/exmod/test-times. One subfolder per run id.
 function Get-ExmodTestTimesRoot {
   if ($env:EXMOD_TIMES_DIR) { return $env:EXMOD_TIMES_DIR }
@@ -1620,8 +1652,11 @@ function Invoke-Test([string[]]$Argv) {
     exit 2
   }
   $manifestIndex = 0
+  $unitLabel = { param($u) "$($u.Version)/$($u.Project)$(if ($u.Part) { "/$($u.Part)" })" }
+  $recorded = if ($filter) { @{} } else { Get-ExmodRecordedSeconds @($units | ForEach-Object { & $unitLabel $_ }) }
   $units = @($units | ForEach-Object { $_ | Add-Member -NotePropertyName ManifestIndex -NotePropertyValue ($manifestIndex++) -PassThru -Force } |
-      Sort-Object @{ Expression = { $_.Share.ShareGb }; Descending = $true }, ManifestIndex)
+      Sort-Object @{ Expression = { [double]$recorded[(& $unitLabel $_)] }; Descending = $true },
+        @{ Expression = { $_.Share.ShareGb }; Descending = $true }, ManifestIndex)
   if ($throttle -le 0) {
     $throttle = $units.Count
     $budget = Get-ExmodMemoryBudget
@@ -1710,8 +1745,8 @@ function Invoke-Test([string[]]$Argv) {
           $runFilter = if ($item.PartFilter) { $item.PartFilter } else { $filter }
           if ($runFilter) { $testArgs += @('--filter', $runFilter) }
           if ($item.Legacy) { $testArgs += '-p:Legacy=true' }
-          # Units ask for their share largest first, manifest order breaking ties: this one waits until the unit
-          # before it has taken its share or is waiting for it.
+          # Units ask for their share in the order of $units: this one waits until the unit before it has taken its
+          # share or is waiting for it.
           if ($item.Seq -gt 0) {
             $before = & $gateKey ($item.Seq - 1)
             while (-not $started.ContainsKey($before)) { Start-Sleep -Milliseconds 50 }
@@ -1984,7 +2019,9 @@ claims or names, or that is a namespace segment, is left to the complement); the
 assembly. A -Filter run is not partitioned.
 
 Every test host takes a share of the machine's memory budget (MemTotal less 10 GiB, $EXMOD_MEMORY_GB sets it) before it
-starts, waiting when the budget is held, and gives it back when it ends; the units ask largest share first, manifest order breaking ties.
+starts, waiting when the budget is held, and gives it back when it ends; the units ask longest first, by the median seconds
+of each label's last 5 green unfiltered runs in EXMOD_MEMORY_LOG, then those with none, largest share first, manifest
+order breaking ties.
 The manifest's `testMemory` is { "<assembly>": { "heapGb": n, "filterHeapGb": m, "filterStartGb": k, "filterTestsPerGb": t } } (whole numbers, at least 1;
 filterHeapGb, filterStartGb and filterTestsPerGb optional, t default 100): the host runs under a GC heap limit of heapGb (DOTNET_GCHeapHardLimit, passed as `dotnet test -e`) and its
 share is heapGb + 1 GiB. A partition may carry its own `heapGb`. A -Filter run of an assembly with filterHeapGb runs under
