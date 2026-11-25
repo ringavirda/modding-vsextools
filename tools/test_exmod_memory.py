@@ -515,6 +515,90 @@ class MemoryTests(unittest.TestCase):
         five.wait_for("took 5 GiB of 40", 8)
         five.finish()
 
+    def hold_file(self, text, age_h=0):
+        """The workspace's hold file with `text`, last written age_h hours ago; returns its path."""
+        path = os.path.join(self.tmp, "ws", "work", "master", "hold-tests")
+        touch(path, text)
+        then = time.time() - age_h * 3600
+        os.utime(path, (then, then))
+        return path
+
+    def test_a_live_hold_keeps_a_run_waiting_until_the_file_is_gone(self):
+        # Fails when the hold file is not read (the run is granted at once), on either grant path.
+        for real in (False, True):
+            with self.subTest(real_use=real):
+                if real:
+                    self.fake_proc(100, 1)
+                path = self.hold_file(f"{os.getpid()}\n2026-11-25T02:00:00+01:00\n")
+                w = self.ask(1, "w", **({"EXMOD_PROC_DIR": self.proc} if real else {}))
+                w.wait_for(f"hold: waiting on {path}, pid {os.getpid()}")
+                w.never("took", 3)
+                os.remove(path)
+                w.wait_for("took 1 GiB")
+                w.finish()
+
+    def test_only_the_pid_on_the_first_line_passes_the_hold(self):
+        # Fails when EXMOD_HOLD_PID is not read (the landing's run waits) or when any value of it passes (the other waits).
+        self.hold_file(f"{os.getpid()}\n2026-11-25T02:00:00+01:00\n")
+        other = self.ask(1, "other", EXMOD_HOLD_PID="1")
+        other.wait_for("hold: waiting on")
+        other.never("took", 3)
+        landing = self.ask(1, "landing", EXMOD_HOLD_PID=str(os.getpid()))
+        landing.wait_for("took 1 GiB")
+        self.assertNotIn("hold:", landing.finish())
+
+    def test_the_hold_of_a_dead_pid_is_ignored_with_a_line(self):
+        # Fails when the pid is not checked for life (the run waits on it).
+        gone = self.dead_pid()
+        path = self.hold_file(f"{gone}\n2026-11-25T02:00:00+01:00\n")
+        w = self.ask(1, "w")
+        w.wait_for("took 1 GiB")
+        self.assertIn(f"hold: {path} ignored, pid {gone} is dead", w.finish())
+
+    def test_a_legacy_hold_stands_for_four_hours(self):
+        # Fails when the age is not weighed (the old file holds) or when a file with no pid holds nothing.
+        path = self.hold_file("", age_h=4.1)
+        old = self.ask(1, "old")
+        old.wait_for("took 1 GiB")
+        self.assertIn(f"hold: {path} ignored, it names no pid and is older than 4 hours", old.finish())
+        self.hold_file("", age_h=3.9)
+        young = self.ask(1, "young")
+        young.wait_for(f"hold: waiting on {path}, pid none")
+        young.never("took", 3)
+
+    def test_the_hold_line_is_repeated_once_a_report_interval_and_on_wait_runs_once(self):
+        # Fails when the line is printed each second (more than one at the default of 60 s) or only once (one at 1 s), or
+        # when -OnWait is not invoked by a hold or is invoked each second.
+        self.hold_file(f"{os.getpid()}\n")
+        body = "$null = Lock-ExmodMemory 1 'w' -OnWait { Write-Host 'on-wait' }"
+        slow = self.start(body)
+        fast = self.start(body, EXMOD_HOLD_REPORT_S="1")
+        slow.wait_for("on-wait")
+        fast.wait_for("on-wait")
+        time.sleep(4)
+        self.assertEqual(1, slow.text().count("hold: waiting on"))
+        self.assertGreaterEqual(fast.text().count("hold: waiting on"), 2)
+        self.assertEqual(1, fast.text().count("on-wait"))
+
+    def test_a_held_waiter_leaves_no_waiting_file_so_the_landing_is_not_behind_it(self):
+        # Fails when a held waiter keeps its waiting file (the landing's run of 1 waits behind 8 GiB) or does not write it
+        # again once the hold is gone.
+        self.fake_proc(100, 1)
+        self.book("a", 4, [100])
+        big = self.ask_free(8, "big", 4)
+        big.wait_for("waits for 8 GiB")
+        path = self.hold_file(f"{os.getpid()}\n")
+        big.wait_for("hold: waiting on")
+        self.assertEqual([], self.files(r"waiting-.*\.json"))
+        landing = self.ask_free(1, "landing", 4, EXMOD_HOLD_PID=str(os.getpid()))
+        landing.wait_for("took 1 GiB")
+        landing.finish()
+        os.remove(path)
+        deadline = time.time() + LOAD
+        while not self.files(r"waiting-.*\.json") and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(1, len(self.files(r"waiting-.*\.json")))
+
     def test_a_run_waits_while_room_is_under_its_charge_and_is_granted_when_it_rises(self):
         # Fails if the room is not compared to the charge (always granted): 3 GiB room, charge 4, then 5.
         self.fake_proc(100, 1)

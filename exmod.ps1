@@ -69,6 +69,13 @@ function Get-ExmodWorkspaceRoot {
   return $null
 }
 
+# work/master/hold-tests under the workspace root, the file a frozen landing writes to hold other test runs back;
+# $null for a standalone clone.
+function Get-ExmodHoldFile {
+  $workspace = Get-ExmodWorkspaceRoot
+  if ($workspace) { Join-Path $workspace 'work/master/hold-tests' }
+}
+
 # The full path <dir>/<Relative> for the nearest <dir> from $RepoRoot upward, $RepoRoot first, where
 # that file or folder exists; $null when no directory up to the filesystem root holds it.
 function Find-ExmodAbove([string]$Relative) {
@@ -1115,7 +1122,15 @@ function Get-ExmodMemoryBudget {
 # `; ahead: <label> (<g> GiB), ...` in asking order when others are ahead), and appends one tab-separated row to waits.tsv in the memory dir: grant epoch s, wait s, GiB taken,
 # budget GiB, free GiB at the first probe, MemAvailable GiB at the grant, priority 0 or 1, label, working directory. A
 # row that cannot be written is ignored.
-# Only Get-FlockAncestorHolder is called, so a -Parallel runspace takes both functions as text.
+# While the hold file $HoldFile stands, nothing is granted, with or without a process table: the waiter gives up its
+# waiting file, turn, priority file and lock files, keeps its place in the arrival order, prints `hold: waiting on <file>,
+# pid <n>` (`pid none` for a legacy file) at once and every $env:EXMOD_HOLD_REPORT_S seconds (default 60), and invokes
+# $OnWait, once; the wait has no timeout of its own. The file stands while the pid on its first line is a live process.
+# A file whose first line is no positive whole number is legacy and stands for 4 hours from its last write. A dead pid
+# and an older legacy file are ignored, with one `hold: <file> ignored, ...` line. A run whose $env:EXMOD_HOLD_PID equals
+# the pid on the first line passes. $HoldFile defaults to Get-ExmodHoldFile; $null or a missing file holds nothing.
+# Only Get-FlockAncestorHolder is called when $HoldFile is given, so a -Parallel runspace takes both functions as text
+# and passes -HoldFile.
 # $Gb: GiB to take, at least 1. $Label: names the holder in the lines and the log row. $OnWait: invoked once, with no
 # arguments, when the first waits line is printed. $Abort: polled each second while waiting; when it returns true the wait
 # ends by throwing a System.OperationCanceledException, with nothing taken. $Filtered: the run is filtered; the charge reads only recorded rows of the
@@ -1126,7 +1141,8 @@ function Get-ExmodMemoryBudget {
 # $env:EXMOD_BUILD_LOCK (a holder of the build lock must never wait for memory) and when a slot file cannot be opened;
 # every stream held is disposed first. When the process dies the OS drops a share held as lock files, and a later decision
 # ignores and deletes a share held as a booked-<id>.json.
-function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switch]$Filtered, [scriptblock]$Abort, [string]$Source) {
+function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switch]$Filtered, [scriptblock]$Abort, [string]$Source, [string]$HoldFile) {
+  if (-not $PSBoundParameters.ContainsKey('HoldFile')) { $HoldFile = Get-ExmodHoldFile }
   if ($env:EXMOD_BUILD_LOCK_HELD) { throw "memory share asked for by $Label while the build lock is held" }
   if ($env:EXMOD_BUILD_LOCK) {
     $outer = Get-FlockAncestorHolder $env:EXMOD_BUILD_LOCK
@@ -1165,6 +1181,39 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
   $alive = {
     param($owner)
     try { [void][System.Diagnostics.Process]::GetProcessById([int]$owner); $true } catch { $false }
+  }
+  $holdState = @{ Said = $null; Next = [DateTime]::MinValue; Waited = $false }
+  $reportS = if ($env:EXMOD_HOLD_REPORT_S) { [double]$env:EXMOD_HOLD_REPORT_S } else { 60.0 }
+  $ignoreHold = {
+    param($why)
+    if ($holdState.Said -ne $why) { $holdState.Said = $why; Write-Host "hold: $HoldFile ignored, $why" }
+  }
+  $holding = {
+    if (-not $HoldFile) { return $false }
+    try {
+      if (-not [System.IO.File]::Exists($HoldFile)) { return $false }
+      $first = [string]([System.IO.File]::ReadAllLines($HoldFile) | Select-Object -First 1)
+      $written = [System.IO.File]::GetLastWriteTimeUtc($HoldFile)
+    }
+    catch [System.IO.IOException] { return $false }
+    $holder = 0
+    if ($first -cmatch '^[0-9]+$' -and [int]::TryParse($first, [ref]$holder) -and $holder -gt 0) {
+      if ($env:EXMOD_HOLD_PID -ceq $first) { return $false }
+      if (-not (& $alive $holder)) { & $ignoreHold "pid $holder is dead"; return $false }
+    }
+    else {
+      if (([DateTime]::UtcNow - $written).TotalHours -ge 4) { & $ignoreHold 'it names no pid and is older than 4 hours'; return $false }
+      $holder = 'none'
+    }
+    if ([DateTime]::UtcNow -ge $holdState.Next) {
+      $holdState.Next = [DateTime]::UtcNow.AddSeconds($reportS)
+      Write-Host "hold: waiting on $HoldFile, pid $holder"
+    }
+    if (-not $holdState.Waited) {
+      $holdState.Waited = $true
+      if ($OnWait) { & $OnWait }
+    }
+    return $true
   }
   $reserved = @{ Live = 0; Charged = 0.0; Bad = $false }
   $headroom = {
@@ -1237,7 +1286,7 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
     if ($stalled.Done) { return }
     $stalled.Done = $true
     Write-Host ("memory: {0} waits for {1} at {2:HH:mm:ss}" -f $Label, $what, (Get-Date))
-    if ($OnWait) { & $OnWait }
+    if ($OnWait -and -not $holdState.Waited) { & $OnWait }
   }
   $record = $null
   $ticket = $null
@@ -1250,8 +1299,15 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
       $charge = & $chargeOf
       $askedAt = [DateTime]::UtcNow.Ticks
       $ticket = Join-Path $dir "waiting-$askId.json"
+      $ticketed = $false
       while ($true) {
         if ($Abort -and (& $Abort)) { throw [System.OperationCanceledException]::new("memory wait for $Label abandoned") }
+        if (& $holding) {
+          Remove-Item -LiteralPath $ticket -Force -ErrorAction SilentlyContinue
+          $ticketed = $false
+          Start-Sleep -Seconds 1
+          continue
+        }
         $turn = & $open (Join-Path $dir 'turn.lock')
         if (-not $turn) { Start-Sleep -Milliseconds 100; continue }
         try {
@@ -1276,16 +1332,19 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
             $granted = $true
             break
           }
-          if (-not $announced) {
-            $announced = $true
+          if (-not $ticketed) {
+            $ticketed = $true
             try { & $writeJson $ticket ([ordered]@{ owner = [Environment]::ProcessId; label = $Label; gb = $take; charge = $charge; asked = $askedAt }) }
             catch { }
+          }
+          if (-not $announced) {
+            $announced = $true
             $shown = if ($null -ne $room) { [Math]::Floor($room) } else { 0 }
             $why = ''
             if ($reserved.Live -gt 0 -and $overBudget) { $why = '; {0:0} of {1} GiB charged to running hosts' -f [Math]::Ceiling($reserved.Charged), $budget }
             if ($ahead.Count) { $why += '; ahead: ' + (@($ahead | ForEach-Object { '{0} ({1} GiB)' -f $_.label, $_.gb }) -join ', ') }
             Write-Host ("memory: {0} waits for {1} GiB at {2:HH:mm:ss}: {3} of {4} GiB free, MemAvailable {5:0.0} GiB{6}" -f $Label, $take, (Get-Date), $shown, $budget, $avail, $why)
-            if ($OnWait -and -not $stalled.Done) { & $OnWait }
+            if ($OnWait -and -not $stalled.Done -and -not $holdState.Waited) { & $OnWait }
           }
         }
         finally { $turn.Dispose(); $turn = $null }
@@ -1295,6 +1354,15 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
     else {
       while ($true) {
         if ($Abort -and (& $Abort)) { throw [System.OperationCanceledException]::new("memory wait for $Label abandoned") }
+        if (& $holding) {
+          foreach ($s in $held) { $s.Dispose() }
+          $held.Clear()
+          $heldIndex.Clear()
+          if ($turn) { $turn.Dispose(); $turn = $null }
+          if ($priorityFile) { $priorityFile.Dispose(); $priorityFile = $null }
+          Start-Sleep -Seconds 1
+          continue
+        }
         if ($priority -and -not $priorityFile) {
           for ($i = 0; $i -lt 16 -and -not $priorityFile; $i++) { $priorityFile = & $open (Join-Path $dir "priority-$i.lock") }
           if (-not $priorityFile) { & $stall 'a priority file'; Start-Sleep -Seconds 1; continue }
@@ -1333,7 +1401,7 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
         if (-not $announced) {
           $announced = $true
           Write-Host ("memory: {0} waits for {1} GiB at {2:HH:mm:ss}: {3} of {4} GiB free, MemAvailable {5:0.0} GiB" -f $Label, $take, (Get-Date), $free, $budget, $avail)
-          if ($OnWait -and -not $stalled.Done) { & $OnWait }
+          if ($OnWait -and -not $stalled.Done -and -not $holdState.Waited) { & $OnWait }
         }
         Start-Sleep -Seconds 1
       }

@@ -56,7 +56,8 @@ def touch(path, text=""):
         f.write(text)
 
 
-MEMORY_VARS = ("EXMOD_MEMORY_GB", "EXMOD_HEAVY", "EXMOD_MEMORY_PRIORITY", "EXMOD_RUN_ID", "EXMOD_RUN_TRIGGER")
+MEMORY_VARS = ("EXMOD_MEMORY_GB", "EXMOD_HEAVY", "EXMOD_MEMORY_PRIORITY", "EXMOD_RUN_ID", "EXMOD_RUN_TRIGGER",
+               "EXMOD_HOLD_PID", "EXMOD_HOLD_REPORT_S")
 
 
 def exmod_env(local, **env):
@@ -65,7 +66,8 @@ def exmod_env(local, **env):
     temporary directory, so on Windows the store (%LOCALAPPDATA%\\exmod) is never the user's. Unless
     the caller passes them, EXMOD_MEMORY_LOG is `local`/memory-peaks.jsonl, EXMOD_RUN_LOG `local`/test-runs.jsonl, EXMOD_PROC_DIR a folder that does not exist (no real-use admission, no sampling), EXMOD_MEMORY_DIR is `local`/memory and EXMOD_MEMINFO a meminfo file in `local`
     holding 64 GiB available, so no test touches the machine's memory budget or its MemAvailable. This process's
-    EXMOD_MEMORY_GB, EXMOD_HEAVY and EXMOD_MEMORY_PRIORITY, EXMOD_RUN_ID and EXMOD_RUN_TRIGGER are not passed on."""
+    EXMOD_MEMORY_GB, EXMOD_HEAVY and EXMOD_MEMORY_PRIORITY, EXMOD_RUN_ID, EXMOD_RUN_TRIGGER, EXMOD_HOLD_PID and EXMOD_HOLD_REPORT_S
+    are not passed on."""
     meminfo = os.path.join(local, "meminfo")
     if "EXMOD_MEMINFO" not in env:
         touch(meminfo, "MemTotal:       67108864 kB\nMemAvailable:   67108864 kB\n")

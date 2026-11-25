@@ -1653,6 +1653,7 @@ function Invoke-Test([string[]]$Argv) {
       $failuresFn = ${function:Get-ExmodTestFailures}.ToString()
       $holderFn = ${function:Get-FlockAncestorHolder}.ToString()
       $lockFn = ${function:Lock-ExmodMemory}.ToString()
+      $holdFile = Get-ExmodHoldFile
       $unlockFn = ${function:Unlock-ExmodMemory}.ToString()
       $startSamplerFn = ${function:Start-ExmodMemorySampler}.ToString()
       $stopSamplerFn = ${function:Stop-ExmodMemorySampler}.ToString()
@@ -1743,7 +1744,7 @@ function Invoke-Test([string[]]$Argv) {
             $gaveUp = $false
             $killed = $false
             try {
-              $reservation = Lock-ExmodMemory -Gb $shareGb -Label $label -Filtered:([bool]$filter) -Source $shareSource -OnWait { $started[$mine] = $true } -Abort $abort
+              $reservation = Lock-ExmodMemory -Gb $shareGb -Label $label -Filtered:([bool]$filter) -Source $shareSource -HoldFile $using:holdFile -OnWait { $started[$mine] = $true } -Abort $abort
               $started[$mine] = $true
               $sampler = Start-ExmodMemorySampler $item.Blame $reservation.Record
               $hostWatch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -2019,6 +2020,10 @@ less EXMOD_MEMORY_FLOOR_GB (10) holds the charges of every waiter ahead plus its
 those fit its budget. The wait line lists the waiters ahead; EXMOD_MEMORY_PRIORITY is accepted and changes nothing. The
 took line ends `(real use: <h> GiB available)`. Without a process table the booking files in EXMOD_MEMORY_DIR decide, a
 waiter holding the turn and its files.
+A run asking for a share also waits while work/master/hold-tests exists in the workspace and the pid on its first line
+lives, with no timeout of its own, holding no place among the waiters; `hold: waiting on <file>, pid <n>` is printed once
+a minute (EXMOD_HOLD_REPORT_S, seconds). A run whose EXMOD_HOLD_PID equals that line passes. The file of a dead pid, and
+one naming no pid that is older than 4 hours, is ignored with a line saying so.
 An assembly with no entry takes 4 GiB and runs under no limit. -Coverage takes the whole budget and runs alone. The
 share lines are `memory: <label> took <k> GiB of <B> ...` and `... released ...`.
 

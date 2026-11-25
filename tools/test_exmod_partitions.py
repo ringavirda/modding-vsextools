@@ -313,6 +313,16 @@ class PartitionTests(unittest.TestCase):
         self.assertRegex(out, r"walks\s+Passed!.*Total:\s+3")
         self.assertRegex(out, r"rest\s+Passed!.*Total:\s+4")
 
+    def test_the_test_hosts_wait_on_the_workspace_hold_file(self):
+        # Fails when the parallel runspaces get no hold file (no hold line and the parts run while the holder lives).
+        hold = ("$ws = Split-Path $RepoRoot; Set-Content \"$ws/exmod.workspace.json\" '{}'; "
+                "$null = New-Item -ItemType Directory \"$ws/work/master\"; "
+                "$holder = [System.Diagnostics.Process]::Start('sleep', '8'); Set-Content \"$ws/work/master/hold-tests\" $holder.Id")
+        out, *_ = run_pwsh(hold, manifest=manifest(heap=2))
+        self.assertIn("hold: waiting on", out)
+        self.assertIn("is dead", out)
+        self.assertIn("took 3 GiB", out)
+
     def test_a_failure_in_one_partition_fails_the_assembly_and_names_the_test(self):
         out, _, recorded, _ = run_pwsh("", {"TEST_FAIL": "Mod.Tests.World.Two"})
         self.assertIn("FAIL  1.22/A.Tests", out)
