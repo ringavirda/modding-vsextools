@@ -2011,12 +2011,14 @@ per-test seconds ends its results with `Slowest classes:`, the 25 classes with t
 each line `<seconds> <class> <parts>`. A -Coverage run writes no record. A failure to write or read it changes nothing
 else about the run.
 Where there is a process table (EXMOD_PROC_DIR, /proc; none on Windows) a share is granted on real use and no waiter holds
-a lock while it waits: each second one decision grants it when MemAvailable less EXMOD_MEMORY_FLOOR_GB (10) is at least its
-charge, or when no test host is running. The charge is the p95 of the last 50 peaks in EXMOD_MEMORY_LOG plus 1 GiB once 5
-are recorded for the label and share, at most the share. Nothing else is weighed: not what the running hosts may still
-grow to, not arrival order, not the share's size; EXMOD_MEMORY_PRIORITY is accepted and changes nothing. The took line ends
-`(real use: <h> GiB available)`. Without a process table the booking files in EXMOD_MEMORY_DIR decide, a waiter holding the
-turn and its files.
+a lock while it waits: each second takes one decision. The charge is the p95 of the label's last 50 peaks in
+EXMOD_MEMORY_LOG plus 1 GiB once 5 are recorded for the label and share, at most the budget (it may exceed the share), else
+the share. A run not granted at its first decision leaves a waiting file until it is granted or gives up, and runs that ask
+later count it as ahead of them. A run is granted when no test host is running and nobody is ahead, or when MemAvailable
+less EXMOD_MEMORY_FLOOR_GB (10) holds the charges of every waiter ahead plus its own and the running hosts' charges plus
+those fit its budget. The wait line lists the waiters ahead; EXMOD_MEMORY_PRIORITY is accepted and changes nothing. The
+took line ends `(real use: <h> GiB available)`. Without a process table the booking files in EXMOD_MEMORY_DIR decide, a
+waiter holding the turn and its files.
 An assembly with no entry takes 4 GiB and runs under no limit. -Coverage takes the whole budget and runs alone. The
 share lines are `memory: <label> took <k> GiB of <B> ...` and `... released ...`.
 

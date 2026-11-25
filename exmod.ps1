@@ -1092,12 +1092,16 @@ function Get-ExmodMemoryBudget {
 # (MemTotal less 10 GiB, or $env:EXMOD_MEMORY_GB). A share above the budget is cut to the budget with a line saying so.
 # On a system with a process table ($env:EXMOD_PROC_DIR, default /proc; none on Windows) the grant is by real use and no
 # waiter holds a lock or a booking while it waits. charge is what the share is expected to reach: with 5 or more rows of
-# $env:EXMOD_MEMORY_LOG (default ~/.cache/exmod/memory-peaks.jsonl, its last 256 KiB) of this label and share size, the
-# p95 of the last 50 peaks plus 1 GiB, at least 1 and at most the share; otherwise the share. Each second the waiter takes
-# turn.lock for one decision (retrying after 100 ms when it is held): it is granted when room = MemAvailable less
-# $env:EXMOD_MEMORY_FLOOR_GB GiB (default 10) is at least its charge, or when no live booked-<id>.json exists. Bookings whose
-# owner is dead are ignored and deleted. The grant writes booked-<id>.json {owner, gb, charge, pids} before the turn is
-# released, and the took line ends `(real use: <h> GiB available)`.
+# $env:EXMOD_MEMORY_LOG (default ~/.cache/exmod/memory-peaks.jsonl, its last 8 MiB) of this label and share size, the
+# p95 of the last 50 peaks plus 1 GiB, at least 1 and at most the budget, so it may exceed the share; otherwise the
+# share. Each second the waiter takes turn.lock for one decision (retrying after 100 ms when it is held). A waiter that
+# is not granted at its first decision leaves waiting-<id>.json {owner, label, gb, charge, asked} until it is granted or
+# gives up, and the waiters that asked before this one are ahead of it. It is granted when no live booked-<id>.json
+# exists and nobody is ahead, or when both of these hold with ahead = the sum of the charges of the waiters ahead:
+# room = MemAvailable less $env:EXMOD_MEMORY_FLOOR_GB GiB (default 10) is at least ahead plus its charge, and the
+# charges of the live bookings (gb where a booking has none) plus ahead plus its charge are at most this run's budget.
+# Bookings and waiting files whose owner is dead are ignored and deleted. The grant writes booked-<id>.json {owner, gb,
+# charge, pids} before the turn is released, and the took line ends `(real use: <h> GiB available)`.
 # Without a process table the waiter takes turn.lock and keeps it, keeps the first $Gb free of the budget's files
 # <i>.lock in the memory dir (one per GiB, held open with FileShare.None, flock(2) on Linux) and re-probes each second
 # until it holds $Gb; it is granted when MemAvailable (meminfo) is at least $Gb GiB or when every file was free. With
@@ -1107,7 +1111,8 @@ function Get-ExmodMemoryBudget {
 # for a priority file`) and invokes $OnWait, once.
 # Prints `memory: <Label> took <k> GiB of <B> at HH:mm:ss after <w> s`, once `memory: <Label> waits for <k> GiB at
 # HH:mm:ss: <f> of <B> GiB free, MemAvailable <a> GiB` when the first probe does not grant (f is room, rounded down, on
-# the real-use path), and appends one tab-separated row to waits.tsv in the memory dir: grant epoch s, wait s, GiB taken,
+# the real-use path, where `; <s> of <B> GiB charged to running hosts` follows when the budget is what refuses and
+# `; ahead: <label> (<g> GiB), ...` in asking order when others are ahead), and appends one tab-separated row to waits.tsv in the memory dir: grant epoch s, wait s, GiB taken,
 # budget GiB, free GiB at the first probe, MemAvailable GiB at the grant, priority 0 or 1, label, working directory. A
 # row that cannot be written is ignored.
 # Only Get-FlockAncestorHolder is called, so a -Parallel runspace takes both functions as text.
@@ -1161,14 +1166,16 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
     param($owner)
     try { [void][System.Diagnostics.Process]::GetProcessById([int]$owner); $true } catch { $false }
   }
-  $reserved = @{ Live = 0; Bad = $false }
+  $reserved = @{ Live = 0; Charged = 0.0; Bad = $false }
   $headroom = {
     $reserved.Live = 0
+    $reserved.Charged = 0.0
     $reserved.Bad = $false
     foreach ($file in [System.IO.Directory]::GetFiles($dir, 'booked-*.json')) {
       try { $rec = [System.IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { $reserved.Bad = $true; return $null }
       if (-not (& $alive $rec.owner)) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue; continue }
       $reserved.Live++
+      $reserved.Charged += if ($null -ne $rec.charge) { [double]$rec.charge } else { [double]$rec.gb }
     }
     $a = & $available
     if ($a -ge [double]::MaxValue) { return $null }
@@ -1179,26 +1186,39 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
     [System.IO.File]::WriteAllText("$path.tmp", (ConvertTo-Json $value -Compress))
     [System.IO.File]::Move("$path.tmp", $path, $true)
   }
+  $waitersAhead = {
+    param($askedAt, $id)
+    $found = foreach ($file in [System.IO.Directory]::GetFiles($dir, 'waiting-*.json')) {
+      try { $rec = [System.IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { continue }
+      if (-not (& $alive $rec.owner)) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue; continue }
+      $other = [System.IO.Path]::GetFileNameWithoutExtension($file).Substring(8)
+      if ($other -eq $id) { continue }
+      if ([long]$rec.asked -lt $askedAt -or ([long]$rec.asked -eq $askedAt -and [string]::CompareOrdinal($other, $id) -lt 0)) { $rec }
+    }
+    @($found | Sort-Object { [long]$_.asked })
+  }
   $chargeOf = {
     $log = if ($env:EXMOD_MEMORY_LOG) { $env:EXMOD_MEMORY_LOG } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.cache/exmod/memory-peaks.jsonl' }
     try {
       $peaks = [System.Collections.Generic.List[double]]::new()
       $fs = [System.IO.File]::Open($log, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
       try {
-        $from = [Math]::Max(0L, $fs.Length - 262144)
+        $from = [Math]::Max(0L, $fs.Length - 8388608)
         [void]$fs.Seek($from, [System.IO.SeekOrigin]::Begin)
         $text = [System.IO.StreamReader]::new($fs, [System.Text.Encoding]::UTF8).ReadToEnd()
       }
       finally { $fs.Dispose() }
       $lines = $text.Split("`n")
-      for ($i = $(if ($from -gt 0) { 1 } else { 0 }); $i -lt $lines.Count; $i++) {
+      $first = if ($from -gt 0) { 1 } else { 0 }
+      for ($i = $lines.Count - 1; $i -ge $first -and $peaks.Count -lt 50; $i--) {
+        if (-not $lines[$i].Contains($Label)) { continue }
         try { $row = $lines[$i] | ConvertFrom-Json } catch { continue }
         if ($row.label -eq $Label -and [bool]$row.filtered -eq [bool]$Filtered -and $row.shareGb -eq $take -and $null -ne $row.peakGb) { $peaks.Add([double]$row.peakGb) }
       }
       if ($peaks.Count -lt 5) { return [double]$take }
-      $last = @($peaks | Select-Object -Last 50 | Sort-Object)
+      $last = @($peaks | Sort-Object)
       $p95 = $last[[int][Math]::Ceiling(0.95 * $last.Count) - 1]
-      return [Math]::Min([double]$take, [Math]::Max(1.0, $p95 + 1.0))
+      return [Math]::Min([double]$budget, [Math]::Max(1.0, $p95 + 1.0))
     }
     catch { return [double]$take }
   }
@@ -1220,6 +1240,7 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
     if ($OnWait) { & $OnWait }
   }
   $record = $null
+  $ticket = $null
   $freeFirst = 0
   $free = 0
   $avail = 0.0
@@ -1227,6 +1248,8 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
     if ($realUse) {
       $askId = [guid]::NewGuid().ToString('N')
       $charge = & $chargeOf
+      $askedAt = [DateTime]::UtcNow.Ticks
+      $ticket = Join-Path $dir "waiting-$askId.json"
       while ($true) {
         if ($Abort -and (& $Abort)) { throw [System.OperationCanceledException]::new("memory wait for $Label abandoned") }
         $turn = & $open (Join-Path $dir 'turn.lock')
@@ -1234,9 +1257,13 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
         try {
           $room = & $headroom
           $avail = & $available
+          $ahead = @(& $waitersAhead $askedAt $askId)
+          $aheadGb = 0.0
+          foreach ($w in $ahead) { $aheadGb += [double]$w.charge }
+          $overBudget = $reserved.Charged + $aheadGb + $charge -gt $budget
           $fits = $false
-          if ($reserved.Live -eq 0 -and -not $reserved.Bad) { $fits = $true }
-          elseif ($null -ne $room) { $fits = $room -ge $charge }
+          if ($reserved.Live -eq 0 -and $ahead.Count -eq 0 -and -not $reserved.Bad) { $fits = $true }
+          elseif ($null -ne $room) { $fits = $room -ge $aheadGb + $charge -and -not $overBudget }
           if (-not $probed) { $probed = $true; $freeFirst = if ($null -ne $room) { [int][Math]::Floor($room) } else { 0 } }
           if ($fits) {
             $byUse = if ($null -ne $room) { $room } else { 0.0 }
@@ -1245,13 +1272,19 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
               & $writeJson $record ([ordered]@{ owner = [Environment]::ProcessId; gb = $take; charge = $charge; pids = @() })
             }
             catch { $record = $null }
+            Remove-Item -LiteralPath $ticket -Force -ErrorAction SilentlyContinue
             $granted = $true
             break
           }
           if (-not $announced) {
             $announced = $true
+            try { & $writeJson $ticket ([ordered]@{ owner = [Environment]::ProcessId; label = $Label; gb = $take; charge = $charge; asked = $askedAt }) }
+            catch { }
             $shown = if ($null -ne $room) { [Math]::Floor($room) } else { 0 }
-            Write-Host ("memory: {0} waits for {1} GiB at {2:HH:mm:ss}: {3} of {4} GiB free, MemAvailable {5:0.0} GiB" -f $Label, $take, (Get-Date), $shown, $budget, $avail)
+            $why = ''
+            if ($reserved.Live -gt 0 -and $overBudget) { $why = '; {0:0} of {1} GiB charged to running hosts' -f [Math]::Ceiling($reserved.Charged), $budget }
+            if ($ahead.Count) { $why += '; ahead: ' + (@($ahead | ForEach-Object { '{0} ({1} GiB)' -f $_.label, $_.gb }) -join ', ') }
+            Write-Host ("memory: {0} waits for {1} GiB at {2:HH:mm:ss}: {3} of {4} GiB free, MemAvailable {5:0.0} GiB{6}" -f $Label, $take, (Get-Date), $shown, $budget, $avail, $why)
             if ($OnWait -and -not $stalled.Done) { & $OnWait }
           }
         }
@@ -1310,6 +1343,7 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
     if (-not $granted) { foreach ($s in $held) { $s.Dispose() } }
     if ($turn) { $turn.Dispose() }
     if ($priorityFile) { $priorityFile.Dispose() }
+    if ($ticket) { Remove-Item -LiteralPath $ticket -Force -ErrorAction SilentlyContinue }
   }
   $taken = Get-Date
   $waited = ($taken - $asked).TotalSeconds

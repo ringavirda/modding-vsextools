@@ -365,7 +365,7 @@ class MemoryTests(unittest.TestCase):
         # Fails if the real-use rule is gone (the share waits for a file): 40 - 10 floor - 0 growth = 30 GiB.
         self.full_budget()
         self.fake_proc(100, 4)
-        self.book("a", 4, [100])
+        self.book("a", 4, [100], charge=2)
         w = self.ask_real(2, 40)
         w.wait_for("took 2 GiB of 4", 8)
         self.assertIn("(real use: 30 GiB available)", w.text())
@@ -383,7 +383,7 @@ class MemoryTests(unittest.TestCase):
         # Fails if EXMOD_MEMORY_FLOOR_GB is ignored: 11 - 8 = 3 GiB is not seen and the share of 2 waits.
         self.full_budget()
         self.fake_proc(100, 4)
-        self.book("a", 4, [100])
+        self.book("a", 4, [100], charge=2)
         w = self.ask_real(2, 11, EXMOD_MEMORY_FLOOR_GB="8")
         w.wait_for("(real use: 3 GiB available)", 8)
         w.finish()
@@ -435,20 +435,85 @@ class MemoryTests(unittest.TestCase):
         self.assertIn("(real use: 5 GiB available)", w.text())
         w.finish()
 
-    def test_a_small_and_a_large_run_are_each_granted_when_their_own_charge_fits(self):
-        # Fails if order is restored: a large run leaves the charge of a waiting priority run (8) free, so with 4 GiB room the
-        # large run of charge 2 and the small run are held for it.
+    def ticket(self, name, gb, asked=0, owner=None):
+        """A waiter of gb GiB that asked at `asked` ticks, owned by this (live) process unless owner is given."""
+        touch(os.path.join(self.mem, f"waiting-{name}.json"),
+              json.dumps({"owner": os.getpid() if owner is None else owner, "label": name, "gb": gb, "charge": gb,
+                          "asked": asked}))
+
+    def test_a_later_run_queues_behind_a_waiter_it_does_not_fit_beside(self):
+        # Fails when the waiters ahead are not read (the small run, which fits the 4 GiB of room alone, is granted) or when
+        # the first waiter leaves no waiting file.
         self.fake_proc(100, 1)
         self.book("a", 4, [100])
-        prio = self.ask_free(8, "prio", 4, EXMOD_MEMORY_PRIORITY="1")
-        prio.wait_for("waits for 8 GiB")
-        large = self.ask_free(8, "large", 4, EXMOD_MEMORY_LOG=self.peaks_log("large", 8, 1.0))
-        large.wait_for("took 8 GiB of 40", 8)
+        big = self.ask_free(8, "big", 4)
+        big.wait_for("waits for 8 GiB")
         small = self.ask_free(1, "small", 4)
-        small.wait_for("took 1 GiB of 40", 8)
-        self.assertNotIn("took", prio.text())
+        small.wait_for("; ahead: big (8 GiB)", LOAD)
+        small.never("took", 4)
         self.set_available(12)
-        prio.wait_for("took 8 GiB of 40", 8)
+        big.wait_for("took 8 GiB of 40", 8)
+        small.wait_for("took 1 GiB of 40", 8)
+        big.finish()
+        small.finish()
+        self.assertEqual([], self.files(r"waiting-.*\.json"))
+
+    def test_a_run_that_fits_beside_every_waiter_ahead_is_granted_and_one_that_asked_later_counts_for_nothing(self):
+        # Fails when only the largest waiter ahead is counted (the run of 4 is granted: 4 + 4 of 10), when the waiters
+        # ahead are not added to the run's own charge (the same), or when a waiter that asked later counts (the run of 3
+        # waits behind its 30).
+        self.fake_proc(100, 1)
+        self.book("a", 4, [100])
+        self.ticket("x", 3)
+        self.ticket("y", 4)
+        self.ticket("late", 30, asked=2 ** 62)
+        four = self.ask_free(4, "four", 10)
+        four.wait_for("; ahead: ")
+        four.never("took", 3)
+        self.assertNotIn("late", four.text())
+        os.killpg(four.proc.pid, signal.SIGKILL)
+        three = self.ask_free(3, "three", 10)
+        three.wait_for("took 3 GiB of 40", 8)
+        three.finish()
+
+    def test_the_waiting_file_of_a_dead_owner_is_ignored_and_removed(self):
+        # Fails when the owner of a waiting file is not checked (the run of 3 waits behind a process that is gone).
+        self.fake_proc(100, 1)
+        self.book("a", 4, [100])
+        self.ticket("gone", 30, owner=self.dead_pid())
+        w = self.ask_free(3, "w", 10)
+        w.wait_for("took 3 GiB of 40", 8)
+        self.assertFalse(os.path.exists(os.path.join(self.mem, "waiting-gone.json")))
+        w.finish()
+
+    def test_an_abandoned_wait_removes_its_waiting_file(self):
+        # Fails when the finally leaves the waiting file (it holds back every later run while this process lives).
+        self.fake_proc(100, 1)
+        self.book("a", 4, [100])
+        self.set_available(1)
+        body = ("$n = @{ I = 0 }; try { Lock-ExmodMemory 8 'big' -Abort { $n.I++; $n.I -gt 2 } } catch { 'abandoned' }; "
+                f"\"left=$((Get-ChildItem '{self.mem}' -Filter 'waiting-*.json').Count)\"")
+        out = self.start(body, budget=40, EXMOD_PROC_DIR=self.proc, EXMOD_MEMORY_FLOOR_GB="0").finish(30)
+        self.assertIn("abandoned", out)
+        self.assertIn("left=0", out)
+
+    def test_the_charges_of_running_hosts_and_waiters_ahead_are_held_under_the_budget(self):
+        # Fails when the budget is not weighed (the run of 11 is granted on the 100 GiB of room), when a booking with no
+        # charge counts nothing (the same), or when the waiters ahead are left out of the budget (the run of 6 is granted).
+        self.fake_proc(100, 1)
+        self.book("a", 30, [100])
+        over = self.ask_free(11, "over", 100)
+        over.wait_for("; 30 of 40 GiB charged to running hosts")
+        over.never("took", 3)
+        os.killpg(over.proc.pid, signal.SIGKILL)
+        self.ticket("x", 5)
+        six = self.ask_free(6, "six", 100)
+        six.wait_for("waits for 6 GiB")
+        six.never("took", 3)
+        os.killpg(six.proc.pid, signal.SIGKILL)
+        five = self.ask_free(5, "five", 100)
+        five.wait_for("took 5 GiB of 40", 8)
+        five.finish()
 
     def test_a_run_waits_while_room_is_under_its_charge_and_is_granted_when_it_rises(self):
         # Fails if the room is not compared to the charge (always granted): 3 GiB room, charge 4, then 5.
@@ -516,21 +581,36 @@ class MemoryTests(unittest.TestCase):
             return json.load(f)["charge"]
 
     def test_charge_is_the_p95_of_the_last_fifty_rows_plus_one(self):
-        # Fails if the p95 is the minimum (1.05) or the window is the whole log (the 30 GiB rows lift it to the take, 8).
+        # Fails if the p95 is the minimum (1.05) or the window is the whole log (the 30 GiB rows lift it to 31).
         log = os.path.join(self.tmp, "peaks.jsonl")
         peaks = [30.0] * 10 + [round(0.05 * i, 2) for i in range(1, 51)]
         touch(log, "".join(json.dumps({"label": "w", "shareGb": 8, "filtered": False, "peakGb": p}) + "\n" for p in peaks))
         self.assertAlmostEqual(3.4, self.charge_of(log, 8))
 
     def test_charge_reads_only_rows_of_the_same_filtered_flag(self):
-        # Fails if the filtered flag is not matched (the filtered ask reads the 30 GiB whole-suite rows, the whole-suite ask the 0.5 GiB filtered ones).
+        # Fails if the filtered flag is not matched (the filtered ask reads the 30 GiB whole-suite rows, the whole-suite ask the 0.5 GiB filtered ones),
+        # or if the charge is capped at the share (8, not 31).
         log = os.path.join(self.tmp, "peaks.jsonl")
         rows = [{"label": "w", "shareGb": 8, "filtered": True, "peakGb": 0.5}] * 5 + \
                [{"label": "w", "shareGb": 8, "filtered": False, "peakGb": 30.0}] * 5
         touch(log, "".join(json.dumps(r) + "\n" for r in rows))
         self.assertAlmostEqual(1.5, self.charge_of(log, 8, filtered=True))
         shutil.rmtree(self.mem)
-        self.assertAlmostEqual(8, self.charge_of(log, 8))
+        self.assertAlmostEqual(31, self.charge_of(log, 8))
+
+    def test_a_charge_above_the_budget_is_cut_to_it(self):
+        # Fails if the charge is not capped at the budget of 40 (51).
+        log = os.path.join(self.tmp, "peaks.jsonl")
+        touch(log, "".join(json.dumps({"label": "w", "shareGb": 8, "filtered": False, "peakGb": 50.0}) + "\n" for _ in range(5)))
+        self.assertAlmostEqual(40, self.charge_of(log, 8))
+
+    def test_the_charge_reads_peaks_that_lie_a_mebibyte_before_the_end_of_the_log(self):
+        # Fails if only the last 256 KiB of the log are read (no row of the label is seen and the charge is the share, 8).
+        log = os.path.join(self.tmp, "peaks.jsonl")
+        own = "".join(json.dumps({"label": "w", "shareGb": 8, "filtered": False, "peakGb": 2.0}) + "\n" for _ in range(5))
+        other = json.dumps({"label": "other", "shareGb": 8, "filtered": True, "filter": "x" * 6000, "peakGb": 1.0}) + "\n"
+        touch(log, own + other * 200)
+        self.assertAlmostEqual(3.0, self.charge_of(log, 8))
 
     def test_no_live_reservation_grants_a_whole_budget_ask(self):
         # Fails if the no-reservation branch is dropped (40 GiB asked of 1 GiB available waits).
