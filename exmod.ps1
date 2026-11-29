@@ -76,6 +76,38 @@ function Get-ExmodHoldFile {
   if ($workspace) { Join-Path $workspace 'work/master/hold-tests' }
 }
 
+# The parked-setups list: $env:EXMOD_PARKED when set, else work/master/parked.txt under the workspace root; $null for a
+# standalone clone without the variable.
+function Get-ExmodParkedFile {
+  if ($env:EXMOD_PARKED) { return $env:EXMOD_PARKED }
+  $workspace = Get-ExmodWorkspaceRoot
+  if ($workspace) { Join-Path $workspace 'work/master/parked.txt' }
+}
+
+# Reads the parked-setups list: lines `<feature> <section>: <setup> <setup> ...`, `#` to the end of a line a comment.
+# Returns { Path; Ids; Features }: the setup ids in file order without repeats, and the number of features that park at
+# least one. A line that does not parse is ignored with a `Parked: line <n> of <path> ignored` warning; a missing or
+# empty file, or /dev/null, parks nothing.
+function Get-ExmodParked {
+  $path = Get-ExmodParkedFile
+  $ids = [System.Collections.Generic.List[string]]::new()
+  $features = [System.Collections.Generic.HashSet[string]]::new()
+  if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+    $n = 0
+    foreach ($raw in [System.IO.File]::ReadAllLines($path)) {
+      $n++
+      $line = ($raw -replace '#.*$', '').Trim()
+      if (-not $line) { continue }
+      $m = [regex]::Match($line, '^([a-z0-9][a-z0-9-]*) ([a-z0-9][a-z0-9-]*):((?: +[a-z0-9][a-z0-9.-]*)*)$')
+      if (-not $m.Success) { Write-Host "Parked: line $n of $path ignored" -ForegroundColor Yellow; continue }
+      $found = @($m.Groups[3].Value -split ' +' | Where-Object { $_ })
+      if ($found) { [void]$features.Add($m.Groups[1].Value) }
+      foreach ($id in $found) { if (-not $ids.Contains($id)) { $ids.Add($id) } }
+    }
+  }
+  [pscustomobject]@{ Path = $path; Ids = @($ids); Features = $features.Count }
+}
+
 # The full path <dir>/<Relative> for the nearest <dir> from $RepoRoot upward, $RepoRoot first, where
 # that file or folder exists; $null when no directory up to the filesystem root holds it.
 function Find-ExmodAbove([string]$Relative) {

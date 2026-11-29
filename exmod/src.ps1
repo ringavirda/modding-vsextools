@@ -169,11 +169,19 @@ projects share intermediate assemblies, and separate builds at once race on the 
 
 # The census file: the last green test count per series and test assembly on this branch, a flat
 # JSON object keyed "<series>/<assembly>" in .exmod/census/<branch>.json. exmods-legacy's run-tests
-# scripts write the same format.
-function Get-ExmodCensusPath {
+# scripts write the same format. With setups parked ($Parked, the ids) the file is
+# <branch>-parked-<first 8 hex of the SHA-1 of the sorted ids joined by one space>.json.
+function Get-ExmodCensusPath([string[]]$Parked) {
   $branch = & git -C $RepoRoot rev-parse --abbrev-ref HEAD 2>$null
   if (-not $branch) { $branch = 'detached' }
-  return Join-Path $RepoRoot ".exmod/census/$($branch -replace '/', '-').json"
+  $name = $branch -replace '/', '-'
+  if ($Parked) {
+    $sorted = [string[]]@($Parked)
+    [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    $hash = [System.Security.Cryptography.SHA1]::HashData([System.Text.Encoding]::UTF8.GetBytes($sorted -join ' '))
+    $name += '-parked-' + ([System.BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant().Substring(0, 8))
+  }
+  return Join-Path $RepoRoot ".exmod/census/$name.json"
 }
 
 # Compares each result carrying a Total against the census, prints one census line per result, and
@@ -1468,7 +1476,9 @@ function Invoke-Test([string[]]$Argv) {
     if (-not $plan.Classes) { Write-Host 'Nothing affected: no test run.'; return }
     $filter = $plan.Filter
   }
-  $census = Get-ExmodCensusPath
+  $parked = Get-ExmodParked
+  $parkedFilter = (@($parked.Ids | ForEach-Object { Get-ExmodSetupRowTerms $_ } | ForEach-Object { $_ -replace '^DisplayName~', 'DisplayName!~' }) -join '&')
+  $census = Get-ExmodCensusPath $parked.Ids
 
   # The units wait for memory shares while the caller's flock holds the build lock, and a -Coverage run that holds
   # the whole budget waits for that lock; exmod takes it itself.
@@ -1710,6 +1720,7 @@ function Invoke-Test([string[]]$Argv) {
         $units | Where-Object { (Get-ExmodTestWave $_.Version) -eq $wave } | ForEach-Object -ThrottleLimit $throttle -Parallel {
           $dotnet = $using:dotnet
           $filter = $using:filter
+          $parkedFilter = $using:parkedFilter
           ${function:Get-ExmodTestFailures} = $using:failuresFn
           ${function:Get-FlockAncestorHolder} = $using:holderFn
           ${function:Lock-ExmodMemory} = $using:lockFn
@@ -1743,6 +1754,7 @@ function Invoke-Test([string[]]$Argv) {
           $testArgs = @('test', $item.Proj, '-f', $item.Tfm, '--no-build', '--nologo', '--blame', '--results-directory', $item.Blame,
             '--logger', "trx;LogFileName=$trxName")
           $runFilter = if ($item.PartFilter) { $item.PartFilter } else { $filter }
+          if ($parkedFilter) { $runFilter = if ($runFilter) { "($runFilter)&$parkedFilter" } else { $parkedFilter } }
           if ($runFilter) { $testArgs += @('--filter', $runFilter) }
           if ($item.Legacy) { $testArgs += '-p:Legacy=true' }
           # Units ask for their share in the order of $units: this one waits until the unit before it has taken its
@@ -1895,6 +1907,10 @@ function Invoke-Test([string[]]$Argv) {
     foreach ($l in $slowest) { Write-Host "  $l" }
   }
 
+  if ($parked.Ids) {
+    Write-Host "Parked: $(@($parked.Ids).Count) setup(s) of $($parked.Features) feature(s) not run ($($parked.Path))"
+  }
+
   if ($stop.ContainsKey('red')) {
     $stoppedParts = @($results | ForEach-Object { $_.Parts } | Where-Object { $_.Line -eq 'stopped' })
     Write-Host "Stopped on red: $($stop['red']) failed first; $($stoppedParts.Count) part(s) stopped or not started."
@@ -1996,6 +2012,11 @@ mod projects they share build once.
   -NoBuild    skip the build and run the lanes against what is already built; a lane whose
               Debug test assembly for its framework is missing fails with 'Not built'.
               Ignored by -Coverage
+
+Setups listed in work/master/parked.txt of the workspace ($EXMOD_PARKED names another file; /dev/null parks nothing)
+are not run: every unit's filter gains a `DisplayName!~row: <id>` term per setup, the run ends with a `Parked: <n>
+setup(s) of <m> feature(s) not run` line, and the census is kept per parked set. A line is
+`<feature> <section>: <setup> <setup> ...`; `#` starts a comment.
 
 In a lane worktree (this repository's root under a sessions/.worktrees folder) the command refuses, before any build,
 provisioning or lock, and exits 2 when: it has neither -Filter nor -Affected (-Coverage and -Parts count as unfiltered);
