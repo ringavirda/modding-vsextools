@@ -456,6 +456,22 @@ class PartitionTests(unittest.TestCase):
         self.assertEqual(["FullyQualifiedName~.World.", "FullyQualifiedName~.WalkA.|FullyQualifiedName~.WalkB."],
                          filters[1:], out)
 
+    def test_a_unit_whose_unfiltered_runs_lie_before_the_last_8_mib_of_the_log_keeps_its_seconds(self):
+        # Fails when only the log's last 8 MiB is read: the worlds runs then fall outside it and worlds starts last,
+        # after walks, the largest share.
+        row = lambda part, s, **kw: {"label": f"1.22/A.Tests/{part}", "filtered": False, "seconds": s, "exit": 0, **kw}
+        pad = "x" * 9000
+        log = ([row("worlds", 300)] * 5
+               + [row("walks", 5000, filtered=True, filter=pad)] * 1000
+               + [row("rest", 900)] * 5)
+        out, _, _, _ = run_pwsh("", {"EXMOD_MEMORY_GB": "12"}, manifest=manifest(heap=2, part_heaps=(9, 6, 6)),
+                                peaklog=log)
+        filters = [a[a.index("--filter") + 1] for a in RUNS]
+        self.assertEqual(3, len(filters), out)
+        self.assertIn("!~", filters[0], out)
+        self.assertEqual(["FullyQualifiedName~.World.", "FullyQualifiedName~.WalkA.|FullyQualifiedName~.WalkB."],
+                         filters[1:], out)
+
     def test_a_heavy_filtered_run_starts_under_the_filter_start_and_reruns_once_under_the_heap_after_an_oom(self):
         # Fails when `$useFilterLimit = $false` is back in the heavy branch (the heavy run starts under 12 GiB), when the
         # rerun takes filterHeapGb under EXMOD_HEAVY=1 (8, not 12), when a second rerun is made, or when the EXMOD_HEAVY
