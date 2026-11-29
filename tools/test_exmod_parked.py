@@ -75,6 +75,28 @@ class ParkedTests(unittest.TestCase):
         self.assertEqual(1, out.count("ignored"), out)
         self.assertEqual("(F)&" + BELT_TERMS, runs[0][runs[0].index("--filter") + 1])
 
+    def test_a_row_id_excludes_its_one_row_and_no_setup_terms(self):
+        # Fails when a row id gets the three setup terms (excluding every row of the setup) or its `\\)` term is dropped.
+        r = self.repo("steam power: steam-power@a,b\n")
+        out, runs = r.run("'-Filter', 'F'")
+        self.assertEqual(r"(F)&DisplayName!~row: steam-power@a,b\)", runs[0][runs[0].index("--filter") + 1], out)
+
+    def test_a_line_mixing_setup_and_row_ids_parses(self):
+        # Fails when the id pattern accepts only plain setup ids, so the line is ignored.
+        r = self.repo("steam power: belt-a steam-power@a,b\n")
+        out, runs = r.run("'-Filter', 'F'")
+        self.assertNotIn("ignored", out)
+        self.assertEqual("(F)&" + TERMS.format("belt-a") + r"&DisplayName!~row: steam-power@a,b\)", runs[0][runs[0].index("--filter") + 1], out)
+
+    def test_a_malformed_row_id_makes_the_line_ignored(self):
+        # Fails when the order part may be empty or hold upper case or a trailing comma.
+        for bad in ("x@", "x@A", "x@a,"):
+            with self.subTest(bad=bad):
+                r = self.repo(f"steam power: {bad}\n" + BELT)
+                out, runs = r.run("'-Filter', 'F'")
+                self.assertIn(f"Parked: line 1 of {self.list} ignored", out)
+                self.assertEqual("(F)&" + BELT_TERMS, runs[0][runs[0].index("--filter") + 1], out)
+
 
 if __name__ == "__main__":
     unittest.main()

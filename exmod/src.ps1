@@ -1193,8 +1193,10 @@ function Get-ExmodTypeAliases([string]$Type) {
 }
 
 # The `dotnet test` filter terms of every row of setup $Setup: the main row (`row: <id>)`) and its variants and tick
-# orders (`row: <id>/...`, `row: <id>@...`), exactly, so a setup whose id starts with another's is not selected.
+# orders (`row: <id>/...`, `row: <id>@...`), exactly, so a setup whose id starts with another's is not selected. An id
+# with `@` names one tick-order row and gives its one term.
 function Get-ExmodSetupRowTerms([string]$Setup) {
+  if ($Setup.Contains('@')) { return @("DisplayName~row: $Setup\)") }
   @("DisplayName~row: $Setup\)", "DisplayName~row: $Setup/", "DisplayName~row: $Setup@")
 }
 
@@ -2017,7 +2019,8 @@ mod projects they share build once.
 Setups listed in work/master/parked.txt of the workspace ($EXMOD_PARKED names another file; /dev/null parks nothing)
 are not run: every unit's filter gains a `DisplayName!~row: <id>` term per setup, the run ends with a `Parked: <n>
 setup(s) of <m> feature(s) not run` line, and the census is kept per parked set. A line is
-`<feature> <section>: <setup> <setup> ...`; `#` starts a comment.
+`<feature> <section>: <setup> <setup> ...`; `#` starts a comment. A setup may be `<setup>@<a>,<b>,...` to park only
+its tick-order row of that name.
 
 In a lane worktree (this repository's root under a sessions/.worktrees folder) the command refuses, before any build,
 provisioning or lock, and exits 2 when: it has neither -Filter nor -Affected (-Coverage and -Parts count as unfiltered);
