@@ -1508,7 +1508,8 @@ function Invoke-Test([string[]]$Argv) {
         $cov = Join-Path $RepoRoot '.exmod/out/coverage.xml'
         New-Item -ItemType Directory -Force -Path (Split-Path $cov) | Out-Null
         Write-Host "Collecting coverage over the latest suite..."
-        & $dc collect -f cobertura -o $cov "$dotnet test `"$(Get-ExmodSolution)`" -c Debug --nologo" 2>&1 |
+        $parkedArg = if ($parkedFilter) { " --filter `"$parkedFilter`"" } else { '' }
+        & $dc collect -f cobertura -o $cov "$dotnet test `"$(Get-ExmodSolution)`" -c Debug --nologo$parkedArg" 2>&1 |
           Tee-Object -Variable collected | Out-Host
         $collectOk = ($LASTEXITCODE -eq 0)
 

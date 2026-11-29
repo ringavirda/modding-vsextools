@@ -95,6 +95,35 @@ class CoverageRunTests(unittest.TestCase):
                           'stub-dotnet test "demo.sln" -c Debug --nologo'],
                          args, out)
 
+    def test_the_coverage_run_filters_out_every_parked_setup_and_adds_no_filter_without_any(self):
+        # Fails if the collected dotnet test line drops the --filter of the parked setups' row terms, or carries
+        # one when no setup is parked.
+        assert PWSH
+        for parked, expect in (("belt lathe: belt-a pulley-b\n", True), (None, False)):
+            with tempfile.TemporaryDirectory() as d:
+                repo = os.path.join(d, "repo")
+                touch(os.path.join(repo, "exmod.json"), "{}")
+                stub = os.path.join(d, "dotnet", "tools", "dotnet-coverage")
+                touch(stub, '#!/bin/sh\nfor a in "$@"; do echo "coverage-arg: $a"; done\nexit 1\n')
+                os.chmod(stub, os.stat(stub).st_mode | stat.S_IEXEC)
+                extra = {}
+                if parked is not None:
+                    extra["EXMOD_PARKED"] = os.path.join(d, "parked.txt")
+                    touch(extra["EXMOD_PARKED"], parked)
+                out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", exmod_script(COVERAGE)],
+                                     env=exmod_env(os.path.join(d, "local"), TEST_REPO=repo,
+                                                   TEST_DOTNET=os.path.join(d, "dotnet"), **extra),
+                                     capture_output=True, text=True).stdout
+            line = [l for l in out.splitlines() if l.startswith("coverage-arg: stub-dotnet")]
+            self.assertEqual(1, len(line), out)
+            if not expect:
+                self.assertNotIn("--filter", line[0])
+                continue
+            want = ""
+            for row in ("belt-a", "pulley-b"):
+                want += ("&" if want else "") + "&".join(f"DisplayName!~row: {row}{t}" for t in (r"\)", "/", "@"))
+            self.assertTrue(line[0].endswith(f' --nologo --filter "{want}"'), line[0])
+
 
 # Invoke-Test -Coverage with a dotnet-coverage that succeeds and prints nothing, so the run reaches the floors:
 # with none declared it returns early, with one it throws (no coverage.xml exists to ratchet).
