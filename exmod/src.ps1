@@ -515,28 +515,30 @@ function Get-ExmodFilterPeakGb([string]$Project, [string]$Filter) {
   catch { return $null }
 }
 
-# For each of $Labels, the median `seconds` of its last 5 unfiltered runs that exited 0 in $EXMOD_MEMORY_LOG (its last
-# 8 MiB), as a hashtable by label. A label with no such run, or every label when the log cannot be read, has no entry.
+# For each of $Labels, the median `seconds` of its last 5 unfiltered runs that exited 0 in $EXMOD_MEMORY_LOG (the whole
+# log), as a hashtable by label. A label with no such run, or every label when the log cannot be read, has no entry.
 function Get-ExmodRecordedSeconds([string[]]$Labels) {
   $found = @{}
   $log = if ($env:EXMOD_MEMORY_LOG) { $env:EXMOD_MEMORY_LOG } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.cache/exmod/memory-peaks.jsonl' }
   try {
+    $lines = [System.Collections.Generic.List[string]]::new()
     $fs = [System.IO.File]::Open($log, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
     try {
-      $from = [Math]::Max(0L, $fs.Length - 8388608)
-      [void]$fs.Seek($from, [System.IO.SeekOrigin]::Begin)
-      $text = [System.IO.StreamReader]::new($fs, [System.Text.Encoding]::UTF8).ReadToEnd()
+      $reader = [System.IO.StreamReader]::new($fs, [System.Text.Encoding]::UTF8)
+      while ($null -ne ($line = $reader.ReadLine())) { if ($line.Contains('"filtered":false')) { $lines.Add($line) } }
     }
     finally { $fs.Dispose() }
-    $lines = $text.Split("`n")
     $seen = @{}
-    for ($i = $lines.Count - 1; $i -ge $(if ($from -gt 0) { 1 } else { 0 }); $i--) {
-      if (-not $lines[$i].Contains('"filtered":false')) { continue }
+    $full = 0
+    for ($i = $lines.Count - 1; $i -ge 0 -and $full -lt $Labels.Count; $i--) {
       try { $row = $lines[$i] | ConvertFrom-Json } catch { continue }
       $label = "$($row.label)"
       if ($label -cnotin $Labels -or $row.exit -ne 0 -or $null -eq $row.seconds) { continue }
       if (-not $seen.ContainsKey($label)) { $seen[$label] = [System.Collections.Generic.List[double]]::new() }
-      if ($seen[$label].Count -lt 5) { $seen[$label].Add([double]$row.seconds) }
+      if ($seen[$label].Count -lt 5) {
+        $seen[$label].Add([double]$row.seconds)
+        if ($seen[$label].Count -eq 5) { $full++ }
+      }
     }
     foreach ($label in $seen.Keys) {
       $sorted = @($seen[$label] | Sort-Object)
@@ -1193,8 +1195,10 @@ function Get-ExmodTypeAliases([string]$Type) {
 }
 
 # The `dotnet test` filter terms of every row of setup $Setup: the main row (`row: <id>)`) and its variants and tick
-# orders (`row: <id>/...`, `row: <id>@...`), exactly, so a setup whose id starts with another's is not selected.
+# orders (`row: <id>/...`, `row: <id>@...`), exactly, so a setup whose id starts with another's is not selected. An id
+# with `@` names one tick-order row and gives its one term.
 function Get-ExmodSetupRowTerms([string]$Setup) {
+  if ($Setup.Contains('@')) { return @("DisplayName~row: $Setup\)") }
   @("DisplayName~row: $Setup\)", "DisplayName~row: $Setup/", "DisplayName~row: $Setup@")
 }
 
@@ -2017,7 +2021,8 @@ mod projects they share build once.
 Setups listed in work/master/parked.txt of the workspace ($EXMOD_PARKED names another file; /dev/null parks nothing)
 are not run: every unit's filter gains a `DisplayName!~row: <id>` term per setup, the run ends with a `Parked: <n>
 setup(s) of <m> feature(s) not run` line, and the census is kept per parked set. A line is
-`<feature> <section>: <setup> <setup> ...`; `#` starts a comment.
+`<feature> <section>: <setup> <setup> ...`; `#` starts a comment. A setup may be `<setup>@<a>,<b>,...` to park only
+its tick-order row of that name.
 
 In a lane worktree (this repository's root under a sessions/.worktrees folder) the command refuses, before any build,
 provisioning or lock, and exits 2 when: it has neither -Filter nor -Affected (-Coverage and -Parts count as unfiltered);
@@ -2042,7 +2047,7 @@ assembly. A -Filter run is not partitioned.
 
 Every test host takes a share of the machine's memory budget (MemTotal less 10 GiB, $EXMOD_MEMORY_GB sets it) before it
 starts, waiting when the budget is held, and gives it back when it ends; the units ask longest first, by the median seconds
-of each label's last 5 green unfiltered runs in EXMOD_MEMORY_LOG, then those with none, largest share first, manifest
+of each label's last 5 green unfiltered runs in all of EXMOD_MEMORY_LOG, then those with none, largest share first, manifest
 order breaking ties.
 The manifest's `testMemory` is { "<assembly>": { "heapGb": n, "filterHeapGb": m, "filterStartGb": k, "filterTestsPerGb": t } } (whole numbers, at least 1;
 filterHeapGb, filterStartGb and filterTestsPerGb optional, t default 100): the host runs under a GC heap limit of heapGb (DOTNET_GCHeapHardLimit, passed as `dotnet test -e`) and its
