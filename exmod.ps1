@@ -1137,9 +1137,11 @@ function Get-ExmodMemoryBudget {
 # share. Each second the waiter takes turn.lock for one decision (retrying after 100 ms when it is held). A waiter that
 # is not granted at its first decision leaves waiting-<id>.json {owner, label, gb, charge, asked} until it is granted or
 # gives up, and the waiters that asked before this one are ahead of it. It is granted when no live booked-<id>.json
-# exists and nobody is ahead, or when both of these hold with ahead = the sum of the charges of the waiters ahead:
-# room = MemAvailable less $env:EXMOD_MEMORY_FLOOR_GB GiB (default 10) is at least ahead plus its charge, and the
-# charges of the live bookings (gb where a booking has none) plus ahead plus its charge are at most this run's budget.
+# exists and nobody is ahead, or when both of these hold: room = MemAvailable less $env:EXMOD_MEMORY_FLOOR_GB GiB
+# (default 10) is at least its charge, and the charges of the live bookings (gb where a booking has none) plus its
+# charge are at most this run's budget. The waiters ahead do not count, so a run that fits is granted past a larger one
+# that does not; but when any waiter ahead has asked more than $env:EXMOD_MEMORY_STARVE_S seconds ago (default 1200) no
+# run passes it and a run is granted only when it has nobody ahead.
 # Bookings and waiting files whose owner is dead are ignored and deleted. The grant writes booked-<id>.json {owner, gb,
 # charge, pids} before the turn is released, and the took line ends `(real use: <h> GiB available)`.
 # Without a process table the waiter takes turn.lock and keeps it, keeps the first $Gb free of the budget's files
@@ -1304,6 +1306,7 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
     }
     catch { return [double]$take }
   }
+  $starveS = if ($env:EXMOD_MEMORY_STARVE_S) { [double]$env:EXMOD_MEMORY_STARVE_S } else { 1200.0 }
   $asked = Get-Date
   $held = [System.Collections.Generic.List[object]]::new()
   $heldIndex = [System.Collections.Generic.HashSet[int]]::new()
@@ -1347,12 +1350,12 @@ function Lock-ExmodMemory([int]$Gb, [string]$Label, [scriptblock]$OnWait, [switc
           $room = & $headroom
           $avail = & $available
           $ahead = @(& $waitersAhead $askedAt $askId)
-          $aheadGb = 0.0
-          foreach ($w in $ahead) { $aheadGb += [double]$w.charge }
-          $overBudget = $reserved.Charged + $aheadGb + $charge -gt $budget
+          $starved = $false
+          foreach ($w in $ahead) { if (([DateTime]::UtcNow.Ticks - [long]$w.asked) -gt $starveS * 1e7) { $starved = $true } }
+          $overBudget = $reserved.Charged + $charge -gt $budget
           $fits = $false
           if ($reserved.Live -eq 0 -and $ahead.Count -eq 0 -and -not $reserved.Bad) { $fits = $true }
-          elseif ($null -ne $room) { $fits = $room -ge $aheadGb + $charge -and -not $overBudget }
+          elseif ($null -ne $room) { $fits = $room -ge $charge -and -not $overBudget -and -not $starved }
           if (-not $probed) { $probed = $true; $freeFirst = if ($null -ne $room) { [int][Math]::Floor($room) } else { 0 } }
           if ($fits) {
             $byUse = if ($null -ne $room) { $room } else { 0.0 }
