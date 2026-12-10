@@ -2196,8 +2196,17 @@ function Invoke-Format([string[]]$Argv) {
       exit 1
     }
 
-    & (Resolve-CSharpier) format @dirs
-    if ($LASTEXITCODE -ne 0) { throw "csharpier exited $LASTEXITCODE" }
+    # CSharpier also rewrites .csproj and .props, so it is handed C# files only: a source root can be the repository root.
+    $files = @($dirs | ForEach-Object {
+      Get-ChildItem -LiteralPath $_ -Recurse -File -Filter '*.cs' |
+        Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' } |
+        ForEach-Object { $_.FullName }
+    } | Select-Object -Unique)
+    $csharpier = Resolve-CSharpier
+    for ($i = 0; $i -lt $files.Count; $i += 200) {
+      & $csharpier format @($files[$i..([Math]::Min($i + 199, $files.Count - 1))])
+      if ($LASTEXITCODE -ne 0) { throw "csharpier exited $LASTEXITCODE" }
+    }
 
     foreach ($dir in $dirs) {
       dotnet format whitespace $dir --folder

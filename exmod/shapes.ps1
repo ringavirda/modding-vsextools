@@ -124,7 +124,7 @@ function Get-ShapesBuildStamp([string]$BuildDir) {
 # copy, never from them.
 function Build-ExlibShapes([string]$Game) {
   $proj = Join-Path (Get-ShapesRoot) 'ExlibShapes/ExlibShapes.csproj'
-  dotnet build $proj -c Debug -p:GamePath=$Game "-p:ExtoolsRoot=$ToolsRoot/" -clp:ErrorsOnly
+  dotnet build $proj -c Debug -p:GamePath=$Game "-p:ExtoolsRoot=$ToolsRoot/" -clp:ErrorsOnly | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "exlib-shapes build failed (exit $LASTEXITCODE)." }
   (Get-Item -LiteralPath (Get-ExlibShapesDll)).LastWriteTimeUtc = [datetime]::UtcNow
 }
