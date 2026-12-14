@@ -384,7 +384,8 @@ client runs from the store's game/<series> only, on Windows' own .NET runtime.
 When the exmod.workspace.json above the checkout holds "devConfig": "coded", each start first
 renames <data path>/ModConfig/ex_values.json and ex_recipes.json to <name>.prev (an older .prev is
 replaced), so the mods rewrite them from the code; one devConfig: line names each file, and -DryRun
-prints it as "would set aside" and renames nothing. Without the key, or outside a workspace, nothing
+prints it as "would set aside" and renames nothing. A "devValues" object in the same file is then written
+as the new ex_values.json (one devConfig: line, "would write" under -DryRun). Without the key, or outside a workspace, nothing
 changes. exmod server does the same on its data path.
 
 Without -Mods, this repo's runtime dependency mods (see `exmod provision mods`) are staged after

@@ -18,6 +18,7 @@ import test_exmod_debug_adapter as adapter  # noqa: E402
 
 CODED = '{"devConfig": "coded"}'
 FILES = ("ex_values.json", "ex_recipes.json")
+VALUES = '{"devConfig": "coded", "devValues": {"exlib": {"AllowPlayRecorder": true}}}'
 
 
 class Base(unittest.TestCase):
@@ -131,6 +132,54 @@ class ResetTests(Base):
         self.assert_untouched(data)
         self.assertEqual([f"devConfig: would set aside {data}/ModConfig/{n} -> {n}.prev" for n in FILES], lines)
 
+    def test_dev_values_seed_ex_values_after_the_set_aside(self):
+        # Fails if devValues is not read, the file is written before the old one is set aside, the
+        # object is flattened or its boolean written as text, or no line names the file.
+        self.workspace(VALUES)
+        data = os.path.join(self.tmp, "data")
+        self.seed(data)
+        code, lines = self.reset()
+        self.assertEqual(0, code, lines)
+        seeded = os.path.join(data, "ModConfig", "ex_values.json")
+        self.assertEqual({"exlib": {"AllowPlayRecorder": True}}, json.load(open(seeded)))
+        self.assertEqual("stored ex_values.json", open(seeded + ".prev").read())
+        self.assertEqual([f"devConfig: set aside {data}/ModConfig/{n} -> {n}.prev" for n in FILES]
+                         + [f"devConfig: wrote {seeded} from devValues"], lines)
+
+    def test_dev_values_create_a_missing_mod_config(self):
+        # Fails if the write assumes the folder exists.
+        self.workspace(VALUES)
+        data = os.path.join(self.tmp, "data")
+        code, lines = self.reset()
+        self.assertEqual(0, code, lines)
+        self.assertEqual(["ex_values.json"], self.listing(data))
+
+    def test_dev_values_without_the_coded_key_change_nothing(self):
+        # Fails if devValues is written outside a coded workspace.
+        self.workspace('{"devValues": {"exlib": {"AllowPlayRecorder": true}}}')
+        data = os.path.join(self.tmp, "data")
+        self.seed(data)
+        self.assertEqual((0, []), self.reset())
+        self.assert_untouched(data)
+
+    def test_keep_config_skips_the_dev_values(self):
+        # Fails if -Keep skips the set aside but not the seeding.
+        self.workspace(VALUES)
+        data = os.path.join(self.tmp, "data")
+        self.seed(data)
+        self.assertEqual((0, []), self.reset("-Keep"))
+        self.assert_untouched(data)
+
+    def test_a_dry_run_names_the_dev_values_file_and_writes_nothing(self):
+        # Fails if -DryRun writes the file or prints the "wrote" wording.
+        self.workspace(VALUES)
+        data = os.path.join(self.tmp, "data")
+        self.seed(data)
+        code, lines = self.reset("-DryRun")
+        self.assertEqual(0, code, lines)
+        self.assert_untouched(data)
+        self.assertEqual(f"devConfig: would write {data}/ModConfig/ex_values.json from devValues", lines[-1])
+
     def test_a_missing_mod_config_is_skipped_without_creating_it(self):
         # Fails if the folder is created, or a missing file throws.
         self.workspace(CODED)
@@ -194,6 +243,16 @@ class StartTests(Base):
         self.assertEqual(0, code, lines)
         self.assertEqual([f"devConfig: would set aside {self.win_data}/ModConfig/{n} -> {n}.prev" for n in FILES],
                          self.named(self.win_data, lines))
+        self.assert_untouched(self.win_data)
+
+    def test_a_dry_run_of_the_windows_client_names_the_dev_values_file(self):
+        # Fails if the client's reset call drops devValues, or -DryRun writes the file.
+        self.workspace(VALUES)
+        self.seed(self.win_data)
+        code, lines = self.client(["-NoBuild", "-DryRun"])
+        self.assertEqual(0, code, lines)
+        self.assertIn(f"devConfig: would write {self.win_data}/ModConfig/ex_values.json from devValues",
+                      self.named(self.win_data, lines))
         self.assert_untouched(self.win_data)
 
     def test_a_dry_run_of_the_linux_client_names_the_linux_data_folder_and_renames_nothing(self):

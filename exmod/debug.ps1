@@ -210,7 +210,8 @@ path its \\wsl.localhost path; WAYLAND_DISPLAY leaves the environment. Before th
 registers the high-performance GPU for the exe and seeds a fresh --dataPath folder's settings, as
 `exmod client` does. In a workspace whose exmod.workspace.json holds "devConfig": "coded", each
 launch also renames that folder's ModConfig/ex_values.json and ex_recipes.json to <name>.prev
-first, on Windows and on Linux (a note on stderr names each); EXMOD_KEEP_CONFIG=1 in the adapter's
+first, then writes the workspace's "devValues" object as the new ex_values.json, on Windows and on
+Linux (a note on stderr names each); EXMOD_KEEP_CONFIG=1 in the adapter's
 environment skips it. Elsewhere on Linux it starts ~/.local/share/exmod/vsdbg/vsdbg and rewrites
 nothing.
 

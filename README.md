@@ -197,7 +197,9 @@ folder (`exmod client`, `exmod server`, and the launches `exmod debug-adapter` r
 that folder's `ModConfig/ex_values.json` and `ex_recipes.json` to `<name>.prev`, replacing an older
 `.prev`, so the mods write their config again from the code instead of reading values stored by an
 older build. One `devConfig:` line names each file; `-KeepConfig` skips it for one start
-(`EXMOD_KEEP_CONFIG=1` for the adapter), and `-DryRun` only prints it. Without the key, or in a
+(`EXMOD_KEEP_CONFIG=1` for the adapter), and `-DryRun` only prints it. A `"devValues"` object beside
+the key, such as `{"exlib": {"AllowPlayRecorder": true}}`, is then written as the new `ex_values.json`, so
+those sections start from its values and every other key from the code. Without the key, or in a
 standalone clone, nothing changes.
 
 MIT licensed.

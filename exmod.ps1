@@ -176,12 +176,27 @@ function Test-DevConfigCoded {
   return "$($json.devConfig)" -eq 'coded'
 }
 
+# The JSON text of the workspace's exmod.workspace.json "devValues" object, the sections an
+# ex_values.json is seeded with after the reset; $null when the file, the key or an object under it
+# is missing or the file does not parse.
+function Get-DevValues {
+  $workspace = Get-ExmodWorkspaceRoot
+  if (-not $workspace) { return $null }
+  try { $json = Get-Content -LiteralPath (Join-Path $workspace 'exmod.workspace.json') -Raw | ConvertFrom-Json }
+  catch { return $null }
+  if (-not $json -or -not $json.PSObject.Properties['devValues'] -or $json.devValues -isnot [pscustomobject]) { return $null }
+  return ($json.devValues | ConvertTo-Json -Depth 10)
+}
+
 # Under a workspace whose devConfig is "coded", renames <DataPath>/ModConfig/ex_values.json and
 # ex_recipes.json to <name>.prev, replacing an older .prev, so the game rewrites both from the code
-# at this start; every other file in the data folder stays. One line per file names it. -DryRun
-# prints the same lines as "would set aside" and renames nothing. -Keep, or a non-empty
-# $env:EXMOD_KEEP_CONFIG (the debug adapter has no flags), skips it. $DataPath is a path this
-# process can read; a missing ModConfig or file is skipped.
+# at this start; every other file in the data folder stays. When the workspace file also holds a
+# "devValues" object, ex_values.json is then written holding it, so those sections start from its
+# values and every other key from the code. One line per file names it. -DryRun
+# prints the same lines as "would set aside" or "would write" and changes nothing. -Keep, or a
+# non-empty $env:EXMOD_KEEP_CONFIG (the debug adapter has no flags), skips it. $DataPath is a path
+# this process can read; a missing ModConfig or file is skipped, a missing ModConfig is created only
+# for the devValues file.
 function Reset-DevConfig([string]$DataPath, [switch]$Keep, [switch]$DryRun) {
   if ($Keep -or $env:EXMOD_KEEP_CONFIG -or -not (Test-DevConfigCoded)) { return }
   foreach ($name in 'ex_values.json', 'ex_recipes.json') {
@@ -191,6 +206,13 @@ function Reset-DevConfig([string]$DataPath, [switch]$Keep, [switch]$DryRun) {
     Move-Item -LiteralPath $file -Destination "$file.prev" -Force
     Write-Host "devConfig: set aside $file -> $name.prev"
   }
+  $values = Get-DevValues
+  if (-not $values) { return }
+  $file = Join-Path (Join-Path $DataPath 'ModConfig') 'ex_values.json'
+  if ($DryRun) { Write-Host "devConfig: would write $file from devValues"; return }
+  New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+  Set-Content -LiteralPath $file -Value $values -Encoding utf8NoBOM
+  Write-Host "devConfig: wrote $file from devValues"
 }
 
 # The .dotnet folder to use and provision into: $RepoRoot/.dotnet when it holds a dotnet muxer, else
