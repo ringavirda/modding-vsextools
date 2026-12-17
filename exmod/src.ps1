@@ -1483,6 +1483,11 @@ function Invoke-Test([string[]]$Argv) {
   $parked = Get-ExmodParked
   $parkedFilter = (@($parked.Ids | ForEach-Object { Get-ExmodSetupRowTerms $_ } | ForEach-Object { $_ -replace '^DisplayName~', 'DisplayName!~' }) -join '&')
   $census = Get-ExmodCensusPath $parked.Ids
+  # A short -Filter term reaches a heavy class through its method names.
+  if ($filter -and -not $affected -and (Test-ExmodLaneLimits)) {
+    $heavyFilter = (@(Get-ExmodHeavyClasses | ForEach-Object { "FullyQualifiedName!~.$_." }) -join '&')
+    if ($heavyFilter) { $filter = "($filter)&$heavyFilter" }
+  }
 
   # The units wait for memory shares while the caller's flock holds the build lock, and a -Coverage run that holds
   # the whole budget waits for that lock; exmod takes it itself.
@@ -1934,18 +1939,23 @@ function Invoke-Test([string[]]$Argv) {
 }
 
 
+# Whether the limits on a lane's test runs hold: $RepoRoot is under sessions/.worktrees, EXMOD_HEAVY is not 1 and
+# EXMOD_RUN_TRIGGER does not start with `landing:`.
+function Test-ExmodLaneLimits {
+  if ($env:EXMOD_HEAVY -eq '1' -or "$env:EXMOD_RUN_TRIGGER".StartsWith('landing:')) { return $false }
+  $segments = @(($RepoRoot -replace '\\', '/') -split '/')
+  for ($i = 0; $i -lt $segments.Count - 1; $i++) {
+    if ($segments[$i] -ceq 'sessions' -and $segments[$i + 1] -ceq '.worktrees') { return $true }
+  }
+  return $false
+}
+
 # The reason `exmod test` refuses $Argv, or $null: in a lane worktree (a $RepoRoot under sessions/.worktrees) with
 # EXMOD_HEAVY not 1 and EXMOD_RUN_TRIGGER not starting with `landing:`, a run with neither -Filter nor -Affected,
 # a -Filter with a `|`, `&` or parenthesis separated term that is only the IronIndustryExpanded namespace
 # (`<property>~` or `=`, optionally `.Tests`), or a -Filter naming a Get-ExmodHeavyClasses class as a whole word.
 function Get-ExmodLaneTestRefusal([string[]]$Argv) {
-  if ($env:EXMOD_HEAVY -eq '1' -or "$env:EXMOD_RUN_TRIGGER".StartsWith('landing:')) { return $null }
-  $segments = @(($RepoRoot -replace '\\', '/') -split '/')
-  $lane = $false
-  for ($i = 0; $i -lt $segments.Count - 1; $i++) {
-    if ($segments[$i] -ceq 'sessions' -and $segments[$i + 1] -ceq '.worktrees') { $lane = $true }
-  }
-  if (-not $lane) { return $null }
+  if (-not (Test-ExmodLaneLimits)) { return $null }
   $filter = Get-Opt $Argv '-Filter' ''
   if (-not $filter) {
     if (Get-Flag $Argv '-Affected') { return $null }
@@ -2028,7 +2038,8 @@ In a lane worktree (this repository's root under a sessions/.worktrees folder) t
 provisioning or lock, and exits 2 when: it has neither -Filter nor -Affected (-Coverage and -Parts count as unfiltered);
 a -Filter term (terms split at `|`, `&` and parentheses) is only the IronIndustryExpanded namespace, as
 `FullyQualifiedName~IronIndustryExpanded` or `=IronIndustryExpanded.Tests`; or the -Filter names, as a whole word, a class
-of $EXMOD_HEAVY_TESTS (default heavy-tests.txt at the repository root). EXMOD_HEAVY=1 lifts all three, and a run whose EXMOD_RUN_TRIGGER starts with `landing:` is never
+of $EXMOD_HEAVY_TESTS (default heavy-tests.txt at the repository root). A -Filter that
+reaches such a class by a shorter term runs without it. EXMOD_HEAVY=1 lifts all of this, and a run whose EXMOD_RUN_TRIGGER starts with `landing:` is never
 refused. `exmod check` is not refused.
 
 With EXMOD_BUILD_LOCK set to a file, the build and provisioning part of the run holds that file's flock

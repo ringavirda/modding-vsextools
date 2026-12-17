@@ -102,6 +102,14 @@ class LanePolicy(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(len(runs), 1)
 
+    def test_short_term_leaves_heavy_classes_out(self):
+        """Fails when a -Filter term short enough to match a heavy class's methods runs that class."""
+        code, out, runs = self.lane.run("'1.22', '-Filter', 'FullyQualifiedName~Help|FullyQualifiedName~ATests'")
+        self.assertEqual(code, 0, out)
+        self.assertIn("(FullyQualifiedName~Help|FullyQualifiedName~ATests)&FullyQualifiedName!~.CraftWalkGuards.", runs[0])
+        code, out, runs = self.lane.run("'1.22', '-Filter', 'FullyQualifiedName~Help'", EXMOD_HEAVY="1")
+        self.assertNotIn("!~.CraftWalkGuards.", runs[0])
+
     def test_heavy_env_lifts_each_refusal(self):
         """Fails when EXMOD_HEAVY=1 stops lifting a refusal."""
         for args in ("'1.22'",
@@ -122,7 +130,7 @@ class LanePolicy(unittest.TestCase):
         code, out, runs = self.lane.run("'1.22', '-Filter', 'FullyQualifiedName~ATests'")
         self.assertEqual(code, 0, out)
         self.assertEqual(len(runs), 1)
-        self.assertIn("FullyQualifiedName~ATests", runs[0])
+        self.assertIn("(FullyQualifiedName~ATests)&FullyQualifiedName!~.CraftWalkGuards.", runs[0])
 
     def test_affected_without_filter_is_not_refused_as_unfiltered(self):
         """Fails when -Affected stops exempting a run from the no -Filter refusal."""
