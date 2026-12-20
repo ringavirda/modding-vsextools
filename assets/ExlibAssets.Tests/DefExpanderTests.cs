@@ -215,7 +215,9 @@ public class DefExpanderTests {
           """{ "schema": 1, "kind": "item", "code": "f", "archetype": "iiex:nothing" }"""
         )
     );
-    Assert.Equal("/archetype", Assert.Single(e.Findings).Pointer);
+    var finding = Assert.Single(e.Findings);
+    Assert.Equal("/archetype", finding.Pointer);
+    Assert.Contains("no archetype 'iiex:nothing'", finding.Message);
   }
 
   [Fact]
