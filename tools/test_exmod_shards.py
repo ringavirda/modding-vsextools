@@ -207,7 +207,7 @@ class SplitTests(unittest.TestCase):
         self.assertEqual([["M.T.Big.A", "M.T.Small.x", "M.T.Small.y"], ["M.T.Big.B"]], sorted(s[0] for s in shards))
 
     def test_a_test_with_no_record_weighs_the_mean_of_the_recorded_ones(self):
-        # Fails when an unrecorded test weighs nothing or 1: B then lands with C and D instead of beside C.
+        # Fails when an unrecorded test weighs 0 or 1 in place of the mean: shards [A] and [B, C, D].
         names = ["M.T.Law.A", "M.T.Law.B", "M.T.Law.C", "M.T.Law.D"]
         shards, _ = split(names, {"M.T.Law.A": 10, "M.T.Law.C": 4, "M.T.Law.D": 4}, 2)
         self.assertEqual([["M.T.Law.A", "M.T.Law.D"], ["M.T.Law.B", "M.T.Law.C"]], sorted(s[0] for s in shards))
@@ -241,7 +241,7 @@ class ShardRunTests(unittest.TestCase):
     LAW = "'-Filter', 'FullyQualifiedName~.Law.'"
 
     def test_a_heavy_filter_run_splits_into_four_shards_and_merges_their_counts_and_times(self):
-        # Fails when the merged line says partitions, or the shard files are not one per host.
+        # Fails when the merged line says partitions.
         r = Run(self.LAW)
         self.assertEqual(4, len(r.runs), r.out)
         self.assertEqual(1, len(r.lists))
@@ -292,7 +292,7 @@ class ShardRunTests(unittest.TestCase):
         self.assertNotIn("Partitions:", r.out)
 
     def test_a_red_shard_fails_the_run_and_names_its_test(self):
-        # Fails when the merge takes the first shard's verdict: Law.B runs in the second.
+        # Fails when the merge ignores the shards' verdicts (Ok = $true).
         r = Run(self.LAW + ", '-Shards', '2'", {"TEST_FAIL": "Mod.Tests.Law.B"})
         self.assertIn("FAIL  1.22/A.Tests", r.out)
         self.assertIn("Mod.Tests.Law.B: boom", r.out)
