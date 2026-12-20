@@ -16,5 +16,6 @@
       <Private>false</Private>
     </Reference>
     <PackageReference Include="Newtonsoft.Json" />
+    <PackageReference Include="JsonSchema.Net" />
   </ItemGroup>
 </Project>

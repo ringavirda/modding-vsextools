@@ -1,9 +1,10 @@
 {
   "tools": "0.3.5",
   "series": ["1.22"],
-  "tests": ["verify/ExlibVerify.Tests"],
+  "tests": ["verify/ExlibVerify.Tests", "assets/ExlibAssets.Tests"],
   "testMemory": {
-    "ExlibVerify.Tests": { "heapGb": 11 }
+    "ExlibVerify.Tests": { "heapGb": 11 },
+    "ExlibAssets.Tests": { "heapGb": 4 }
   },
   "packages": ["verify/ExlibVerify/ExlibVerify.csproj"]
 }
