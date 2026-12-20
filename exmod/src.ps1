@@ -1218,18 +1218,28 @@ function Split-ExmodTestShards([string[]]$Names, [hashtable]$Seconds, [int]$Coun
   return , $out
 }
 
-# The shards a heavy -Filter run of the built unit $Item splits into, as Split-ExmodTestShards returns them, or $null for one
-# host. $RunFilter is the filter the host would run under (the parked rows left out); $Count the shards asked for, cut to
-# the shares of $ShareGb the memory budget (Get-ExmodMemoryBudget, when there is one) holds. One host when $Count is
-# below 2, the listing fails, the filter selects fewer than two test methods or a shard's filter would pass
-# $ExmodShardFilterMax characters; each case but the first prints a `shards:` line.
+# The shards a heavy -Filter run of the built unit $Item splits into, as Split-ExmodTestShards returns them with Host added
+# (Get-ExmodShardPlacement: $null for this machine, else a host of Get-ExmodTestHosts), or $null for one host. $RunFilter
+# is the filter the host would run under (the parked rows left out); $Count the shards asked for, cut to the shares of
+# $ShareGb the memory budget (Get-ExmodMemoryBudget, when there is one) holds plus those the test hosts hold
+# (Get-ExmodHostSlots). One host when $Count is below 2, the listing fails, the filter selects fewer than two test
+# methods or a shard's filter would pass $ExmodShardFilterMax characters; each case but the first prints a `shards:`
+# line. A plan placing a shard on a test host prints a `shards:` line naming each such shard and its host.
 function Get-ExmodShardPlan([string]$Dotnet, $Item, [string]$RunFilter, [int]$Count, $ShareGb) {
   if ($Count -lt 2) { return $null }
   $budget = Get-ExmodMemoryBudget
+  $hosts = Get-ExmodTestHosts
   $label = "$($Item.Version)/$($Item.Project)"
-  if ($null -ne $budget -and $ShareGb -gt 0 -and [Math]::Floor($budget / $ShareGb) -lt $Count) {
-    $cut = [int][Math]::Max(1, [Math]::Floor($budget / $ShareGb))
-    Write-Host "shards: $label asks $Count; the $budget GiB budget holds $cut share(s) of $ShareGb GiB"
+  $localSlots = if ($null -ne $budget -and $ShareGb -gt 0) { [int][Math]::Floor($budget / $ShareGb) } else { $Count }
+  $hostSlots = @($hosts | ForEach-Object { Get-ExmodHostSlots $_ $ShareGb })
+  $slots = $localSlots + [int](($hostSlots | Measure-Object -Sum).Sum)
+  if ($slots -lt $Count) {
+    $cut = [int][Math]::Max(1, $slots)
+    if ($hosts) {
+      $each = (@(for ($i = 0; $i -lt $hosts.Count; $i++) { "$($hosts[$i].Name) $($hostSlots[$i]) of $($hosts[$i].MemoryGb) GiB" }) -join ', ')
+      Write-Host "shards: $label asks $Count; the hosts hold $cut share(s) of $ShareGb GiB (here $localSlots of the $budget GiB budget, $each)"
+    }
+    else { Write-Host "shards: $label asks $Count; the $budget GiB budget holds $cut share(s) of $ShareGb GiB" }
     $Count = $cut
     if ($Count -lt 2) { return $null }
   }
@@ -1249,7 +1259,329 @@ function Get-ExmodShardPlan([string]$Dotnet, $Item, [string]$RunFilter, [int]$Co
   }
   $sizes = ($shards | ForEach-Object { if ($_.By -eq 'count') { "$($_.Names.Count) test(s)" } else { '{0} test(s) {1:0} s' -f $_.Names.Count, $_.Seconds } }) -join ', '
   Write-Host "shards: $label in $($shards.Count) test processes of $($names.Count) test methods, by $($shards[0].By): $sizes"
+  $places = Get-ExmodShardPlacement $shards.Count $localSlots $hosts $ShareGb
+  for ($i = 0; $i -lt $shards.Count; $i++) { $shards[$i] | Add-Member -NotePropertyName Host -NotePropertyValue $places[$i] -Force }
+  $away = @(for ($i = 0; $i -lt $shards.Count; $i++) { if ($places[$i]) { "shard$($i + 1) on $($places[$i].Name) ($($places[$i].Target))" } })
+  if ($away) { Write-Host "shards: $label places $($away -join ', '); the rest run here" }
   return , $shards
+}
+
+# The test hosts a sharded run places shards on besides this machine: the lines of $env:EXMOD_TEST_HOSTS when it is set
+# and not empty (`none` names no host), else of the file ~/.config/exmod/hosts, which may be missing. A line is
+# `<name> <ssh target> <memory GiB> <threads> [wsl=<distro>] [dotnet=<path>] [timeout=<minutes>]`; the variable may also
+# separate lines with `;`, and `#` starts a comment. Memory is what the host's test hosts may take in all and threads
+# the most test hosts it runs at once. With wsl the ssh server is Windows and every command runs in that WSL
+# distribution through C:\Program Files\WSL\wsl.exe; without it the ssh login shell runs them, which needs bash, rsync,
+# setsid and timeout. dotnet is the host's dotnet (default ~/.dotnet/dotnet); timeout is the most minutes one test host
+# there runs (default 120, a fraction allowed). Returns { Name; Target; MemoryGb; Threads; Wsl; Dotnet; TimeoutS } in
+# line order. Throws naming the line on one that does not parse, a repeated name or the name `local`.
+function Get-ExmodTestHosts {
+  $text = if ($env:EXMOD_TEST_HOSTS) { $env:EXMOD_TEST_HOSTS -replace ';', "`n" }
+  else {
+    $path = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.config/exmod/hosts'
+    if (Test-Path -LiteralPath $path -PathType Leaf) { [System.IO.File]::ReadAllText($path) } else { '' }
+  }
+  if ($text.Trim() -eq 'none') { return , @() }
+  $hosts = [System.Collections.Generic.List[object]]::new()
+  foreach ($raw in ($text -split "`r?`n")) {
+    $line = ($raw -replace '#.*$', '').Trim()
+    if (-not $line) { continue }
+    $f = @($line -split '\s+')
+    if ($f.Count -lt 4 -or $f[2] -notmatch '^[1-9]\d*$' -or $f[3] -notmatch '^[1-9]\d*$') {
+      throw "test hosts: '$line' is not <name> <ssh target> <memory GiB> <threads> [wsl=<distro>] [dotnet=<path>] [timeout=<minutes>]."
+    }
+    if ($f[0] -eq 'local' -or @($hosts | Where-Object { $_.Name -eq $f[0] })) { throw "test hosts: '$line' repeats the name $($f[0]) or takes the name local." }
+    $h = [pscustomobject]@{ Name = $f[0]; Target = $f[1]; MemoryGb = [int]$f[2]; Threads = [int]$f[3]; Wsl = $null; Dotnet = '~/.dotnet/dotnet'; TimeoutS = 7200 }
+    foreach ($opt in @($f | Select-Object -Skip 4)) {
+      $minutes = 0.0
+      if ($opt -match '^wsl=(\S+)$') { $h.Wsl = $Matches[1] }
+      elseif ($opt -match '^dotnet=(\S+)$') { $h.Dotnet = $Matches[1] }
+      elseif ($opt -match '^timeout=(\S+)$' -and [double]::TryParse($Matches[1], [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$minutes) -and $minutes -gt 0) {
+        $h.TimeoutS = [int][Math]::Ceiling($minutes * 60)
+      }
+      else { throw "test hosts: '$line' has '$opt', which is not wsl=<distro>, dotnet=<path> or timeout=<minutes above 0>." }
+    }
+    $hosts.Add($h)
+  }
+  return , $hosts.ToArray()
+}
+
+# The most shards of $ShareGb GiB the test host $TestHost (Get-ExmodTestHosts) takes: its memory over the share, rounded
+# down, and at most its threads; its threads when $ShareGb is not above 0.
+function Get-ExmodHostSlots($TestHost, $ShareGb) {
+  if (-not ($ShareGb -gt 0)) { return [int]$TestHost.Threads }
+  return [int][Math]::Min($TestHost.Threads, [Math]::Floor($TestHost.MemoryGb / $ShareGb))
+}
+
+# The place of each of $Count shards, heaviest first: $null for this machine, which takes at most $LocalSlots, else a
+# host of $Hosts, which takes at most Get-ExmodHostSlots of $ShareGb. Each shard goes to the place whose slots would be
+# the smallest fraction in use with it, ties to this machine and then to the earlier host. Returns fewer than $Count
+# places when the slots run out.
+function Get-ExmodShardPlacement([int]$Count, [int]$LocalSlots, $Hosts, $ShareGb) {
+  $places = @([pscustomobject]@{ Host = $null; Slots = $LocalSlots; Used = 0 }) +
+    @($Hosts | ForEach-Object { [pscustomobject]@{ Host = $_; Slots = (Get-ExmodHostSlots $_ $ShareGb); Used = 0 } })
+  $out = [System.Collections.Generic.List[object]]::new()
+  for ($i = 0; $i -lt $Count; $i++) {
+    $best = $null
+    foreach ($p in $places) {
+      if ($p.Used -ge $p.Slots) { continue }
+      if ($null -eq $best -or ($p.Used + 1) / $p.Slots -lt ($best.Used + 1) / $best.Slots) { $best = $p }
+    }
+    if ($null -eq $best) { break }
+    $best.Used++
+    $out.Add($best.Host)
+  }
+  return , $out.ToArray()
+}
+
+# $Text as one bash word: single-quoted, each ' in it written '\''.
+function ConvertTo-ExmodBashWord([string]$Text) { return "'" + $Text.Replace("'", "'\''") + "'" }
+
+# The program remote test hosts are reached with: $env:EXMOD_SSH, else ssh.
+function Get-ExmodSsh { if ($env:EXMOD_SSH) { return $env:EXMOD_SSH } else { return 'ssh' } }
+
+# The ssh options of every connection to a test host: no prompt, no terminal, 10 s to connect, a link that stops
+# answering for a minute dropped (ssh then exits 255), warnings left out.
+function Get-ExmodSshOptions {
+  return @('-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '-o', 'LogLevel=ERROR')
+}
+
+# The command ssh asks $TestHost (Get-ExmodTestHosts) to run: bash reading $Length characters from its stdin, the
+# base64 of a script, and running that script with stdin left to it. Through wsl.exe in the host's distribution when it
+# has Wsl, else through its login shell.
+function Get-ExmodRemoteCommand($TestHost, [int]$Length) {
+  $inner = "read -r -N $Length s; source <(base64 -d <<<`$s)"
+  if ($TestHost.Wsl) { return "`"C:\Program Files\WSL\wsl.exe`" -d $($TestHost.Wsl) --exec /bin/bash -c `"$inner`"" }
+  return "bash -c '$inner'"
+}
+
+# The rsync arguments, before the two paths, that copy to or from $TestHost (`<target>:<path>` on its side): archive
+# mode, files compared by content, missing folders made, through Get-ExmodSsh with Get-ExmodSshOptions, and with the
+# host's Wsl rsync started in that distribution.
+function Get-ExmodRsyncArgs($TestHost) {
+  $a = @('-a', '--checksum', '--mkpath', '-e', ((@(Get-ExmodSsh) + @(Get-ExmodSshOptions)) -join ' '))
+  if ($TestHost.Wsl) { $a += "--rsync-path=`"C:\Program Files\WSL\wsl.exe`" -d $($TestHost.Wsl) --exec rsync" }
+  return $a
+}
+
+# Runs the bash script $Script on $TestHost (Get-ExmodTestHosts) over ssh: the script goes base64-encoded down ssh's
+# stdin (Get-ExmodRemoteCommand), which then carries an empty line every $BeatS seconds until ssh ends and closes when
+# this process ends, so a script watching it (Get-ExmodRemoteShardScript) sees a run that stopped or lost its link.
+# $Tag is ssh's last argument, the script's $0, the needle Stop-ExmodTestHosts matches; it holds no character cmd.exe
+# or a shell reads. Returns { Exit; Lines }: ssh's exit code (255 when ssh itself failed or could not start) and its
+# output lines, stderr after stdout.
+function Invoke-ExmodRemote($TestHost, [string]$Script, [string]$Tag, [int]$BeatS = 15) {
+  $payload = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($Script))
+  $psi = [System.Diagnostics.ProcessStartInfo]::new((Get-ExmodSsh))
+  foreach ($a in @(Get-ExmodSshOptions) + @($TestHost.Target, (Get-ExmodRemoteCommand $TestHost $payload.Length), $Tag)) { $psi.ArgumentList.Add($a) }
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardInput = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  try { $p = [System.Diagnostics.Process]::Start($psi) }
+  catch { return [pscustomobject]@{ Exit = 255; Lines = @("$(Get-ExmodSsh) did not start: $($_.Exception.Message)") } }
+  $err = $p.StandardError.ReadToEndAsync()
+  $lines = [System.Collections.Generic.List[string]]::new()
+  try {
+    try { $p.StandardInput.Write($payload); $p.StandardInput.Flush() } catch { }
+    $beat = [System.Diagnostics.Stopwatch]::StartNew()
+    $next = $p.StandardOutput.ReadLineAsync()
+    while ($true) {
+      if ($next.Wait(500)) {
+        if ($null -eq $next.Result) { break }
+        $lines.Add($next.Result)
+        $next = $p.StandardOutput.ReadLineAsync()
+      }
+      if ($beat.Elapsed.TotalSeconds -ge $BeatS) {
+        try { $p.StandardInput.WriteLine(); $p.StandardInput.Flush() } catch { }
+        $beat.Restart()
+      }
+    }
+    $p.WaitForExit()
+  }
+  finally { try { $p.StandardInput.Close() } catch { } }
+  foreach ($l in ($err.Result -split "`r?`n")) { if ($l) { $lines.Add($l) } }
+  return [pscustomobject]@{ Exit = $p.ExitCode; Lines = $lines.ToArray() }
+}
+
+# The value of the AssemblyMetadata attribute named $Key on the assembly at $Path; $null when it has none or the file
+# cannot be read as an assembly.
+function Get-ExmodAssemblyMetadata([string]$Path, [string]$Key) {
+  $serString = {
+    param([byte[]]$b, [ref]$at)
+    $i = $at.Value
+    if ($i -ge $b.Length -or $b[$i] -eq 0xFF) { $at.Value = $i + 1; return $null }
+    if ($b[$i] -lt 0x80) { $n = $b[$i]; $i += 1 }
+    elseif (($b[$i] -band 0xC0) -eq 0x80) { $n = (($b[$i] -band 0x3F) -shl 8) -bor $b[$i + 1]; $i += 2 }
+    else { $n = (($b[$i] -band 0x1F) -shl 24) -bor ($b[$i + 1] -shl 16) -bor ($b[$i + 2] -shl 8) -bor $b[$i + 3]; $i += 4 }
+    $at.Value = $i + $n
+    return [System.Text.Encoding]::UTF8.GetString($b, $i, $n)
+  }
+  $stream = $null
+  $pe = $null
+  try {
+    $stream = [System.IO.File]::OpenRead($Path)
+    $pe = [System.Reflection.PortableExecutable.PEReader]::new($stream)
+    $md = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+    foreach ($h in $md.GetAssemblyDefinition().GetCustomAttributes()) {
+      $attr = $md.GetCustomAttribute($h)
+      if ($attr.Constructor.Kind -ne [System.Reflection.Metadata.HandleKind]::MemberReference) { continue }
+      $parent = $md.GetMemberReference([System.Reflection.Metadata.MemberReferenceHandle]$attr.Constructor).Parent
+      if ($parent.Kind -ne [System.Reflection.Metadata.HandleKind]::TypeReference) { continue }
+      if ($md.GetString($md.GetTypeReference([System.Reflection.Metadata.TypeReferenceHandle]$parent).Name) -ne 'AssemblyMetadataAttribute') { continue }
+      $blob = $md.GetBlobBytes($attr.Value)
+      $at = 2
+      if ((& $serString $blob ([ref]$at)) -ne $Key) { continue }
+      return (& $serString $blob ([ref]$at))
+    }
+  }
+  catch { }
+  finally {
+    if ($pe) { $pe.Dispose() }
+    if ($stream) { $stream.Dispose() }
+  }
+  return $null
+}
+
+# The dedicated-server install of series $Slug a remote test host is sent: of the folder the series' override variable
+# names, the nearest .game/<slug>-server and the nearest .game/<slug> from $RepoRoot upward, the first holding
+# VintagestoryServer.dll and no Vintagestory.dll, so never a client; $null when none does.
+function Get-ExmodServerInstall([string]$Slug) {
+  $dirs = @(Get-GameInstallOverride $Slug) + @(".game/$Slug-server", ".game/$Slug" | ForEach-Object {
+      $hit = Find-ExmodAbove "$_/VintagestoryServer.dll"
+      if ($hit) { Split-Path $hit -Parent } })
+  foreach ($d in @($dirs | Where-Object { $_ })) {
+    if ((Test-Path -LiteralPath (Join-Path $d 'VintagestoryServer.dll') -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $d 'Vintagestory.dll'))) { return $d }
+  }
+  return $null
+}
+
+# The checkout folders a remote test host is not sent: rsync exclude patterns.
+$ExmodRemoteExcludes = @('.git', 'bin/', 'obj/', '/.exmod/', '/.game/', '/.dotnet/', '/.compat/', '/.extools/', 'node_modules/')
+
+# The folders test assemblies read beside the checkout or beside one of its parents, the nearest walking up (iiex's
+# WorkbenchPaths reads workbench so).
+$ExmodRemoteSiblings = @('workbench')
+
+# Copies onto $TestHost (Get-ExmodTestHosts) what a test host of the built unit $Item (Invoke-Test) reads, by content,
+# under ~/.cache/exmod/remote/<name>-<hash> there (<name> the folder name of $RepoRoot, <hash> 8 hex digits of its path):
+# the checkout as <name>/ without $ExmodRemoteExcludes, the unit's built test output into it, the exlib source the
+# test output's ExpandedLib.Testing.dll was built beside (its ExlibSource, else the checkout's sibling exlib/src/ExpandedLib)
+# as exlib/src/ExpandedLib, and the docs folder exmod.json names (under $env:EXDOCS_ROOT when that is set) as
+# exdocs/<folder name>, and each $ExmodRemoteSiblings folder found from the checkout's parent upward beside the
+# checkout's copy, without $ExmodRemoteExcludes; a source, docs or sibling folder that does not exist is not sent. The dedicated-server install of the
+# unit's series (Get-ExmodServerInstall) goes to ~/.cache/exmod/remote/game/<series>, which every checkout shares. First
+# kills the process groups of the pid files under run/ there, left by a run of this checkout that lost its link.
+# Returns { Ok; Error; Base; Dll; Game; GameVariable; Docs }, the folders and test assembly as absolute paths there
+# (Docs the exdocs folder or $null); Ok is false and Error names the host, the step that failed and its last output line.
+function Sync-ExmodTestHost($TestHost, $Item) {
+  $fail = { param($step, $why) [pscustomobject]@{ Ok = $false; Error = "sync to $($TestHost.Name) failed at $($step): $(@($why | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) | Select-Object -Last 1)" } }
+  $projDir = if (Test-Path -LiteralPath $Item.Proj -PathType Container) { $Item.Proj } else { Split-Path -Parent $Item.Proj }
+  $bin = [System.IO.Path]::GetFullPath((Join-Path $projDir "bin/Debug/$($Item.Tfm)"))
+  $rel = [System.IO.Path]::GetRelativePath($RepoRoot, $bin) -replace '\\', '/'
+  if ($rel -eq '..' -or $rel.StartsWith('../') -or [System.IO.Path]::IsPathRooted($rel)) { return (& $fail 'the test output' "$bin is outside $RepoRoot") }
+  $slug = ($Item.Version -split '\.')[0..1] -join '.'
+  $server = Get-ExmodServerInstall $slug
+  if (-not $server) { return (& $fail 'the game' "no dedicated-server install of $slug (exmod provision game -Kind server)") }
+  $rsync = Get-Command rsync -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $rsync) { return (& $fail 'rsync' 'rsync is not installed here') }
+  $leaf = Split-Path $RepoRoot -Leaf
+  $hash = [System.Convert]::ToHexString([System.Security.Cryptography.SHA1]::HashData([System.Text.Encoding]::UTF8.GetBytes($RepoRoot))).Substring(0, 8).ToLowerInvariant()
+  $key = "$($leaf -replace '[^A-Za-z0-9._-]', '_')-$hash"
+  $prep = @"
+set -e
+b="`$HOME/.cache/exmod/remote/$key"
+mkdir -p "`$b/run" "`$b/results" "`$HOME/.cache/exmod/remote/game"
+for f in "`$b"/run/*.pid; do [ -f "`$f" ] || continue; kill -KILL -- "-`$(cat "`$f")" 2>/dev/null || true; rm -f "`$f"; done
+printf 'exmod-home=%s\n' "`$HOME"
+"@
+  $ran = Invoke-ExmodRemote $TestHost $prep 'exmod-sync'
+  $remoteHome = @($ran.Lines | Where-Object { $_ -match '^exmod-home=(/.*)$' } | ForEach-Object { $Matches[1] }) | Select-Object -First 1
+  if ($ran.Exit -ne 0 -or -not $remoteHome) { return (& $fail "ssh (exit $($ran.Exit))" $ran.Lines) }
+  $base = "$remoteHome/.cache/exmod/remote/$key"
+  $game = "$remoteHome/.cache/exmod/remote/game/$slug"
+  $rsyncArgs = @(Get-ExmodRsyncArgs $TestHost)
+  $copies = [System.Collections.Generic.List[object]]::new()
+  $copies.Add(@('the checkout', (@('--delete') + @($ExmodRemoteExcludes | ForEach-Object { "--exclude=$_" })), $RepoRoot, "$base/$leaf"))
+  $copies.Add(@('the test output', @('--delete'), $bin, "$base/$leaf/$rel"))
+  $exlib = Get-ExmodAssemblyMetadata (Join-Path $bin 'ExpandedLib.Testing.dll') 'ExlibSource'
+  if (-not $exlib -or -not (Test-Path -LiteralPath $exlib -PathType Container)) { $exlib = Join-Path (Split-Path $RepoRoot -Parent) 'exlib/src/ExpandedLib' }
+  if (Test-Path -LiteralPath $exlib -PathType Container) { $copies.Add(@('the exlib source', @('--delete'), [System.IO.Path]::GetFullPath($exlib), "$base/exlib/src/ExpandedLib")) }
+  $docsEntry = (Get-ExmodManifest).PSObject.Properties['docs']
+  $docs = $null
+  if ($docsEntry -and $docsEntry.Value) {
+    $localDocs = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $docsEntry.Value)).TrimEnd('/', '\')
+    if ($env:EXDOCS_ROOT) { $localDocs = Join-Path ([System.IO.Path]::GetFullPath($env:EXDOCS_ROOT)) (Split-Path $localDocs -Leaf) }
+    if (Test-Path -LiteralPath $localDocs -PathType Container) {
+      $docs = "$base/exdocs"
+      $copies.Add(@('the docs', @('--delete'), $localDocs, "$docs/$(Split-Path $localDocs -Leaf)"))
+    }
+  }
+  foreach ($sibling in $ExmodRemoteSiblings) {
+    for ($dir = Split-Path $RepoRoot -Parent; $dir; $dir = Split-Path $dir -Parent) {
+      $found = Join-Path $dir $sibling
+      if (-not (Test-Path -LiteralPath $found -PathType Container)) { continue }
+      $copies.Add(@("the $sibling folder", (@('--delete') + @($ExmodRemoteExcludes | ForEach-Object { "--exclude=$_" })), $found, "$base/$sibling"))
+      break
+    }
+  }
+  $copies.Add(@('the game', @('--delete'), $server, $game))
+  foreach ($c in $copies) {
+    $out = & $rsync.Source @rsyncArgs @($c[1]) "$($c[2].TrimEnd('/'))/" "$($TestHost.Target):$($c[3])/" 2>&1
+    if ($LASTEXITCODE -ne 0) { return (& $fail "$($c[0]) (rsync exit $LASTEXITCODE)" $out) }
+  }
+  return [pscustomobject]@{
+    Ok = $true; Error = $null; Base = $base; Dll = "$base/$leaf/$rel/$($Item.Project).dll"; Game = $game
+    GameVariable = (Get-GameInstallVariable $slug); Docs = $docs
+  }
+}
+
+# The seconds between the empty lines Invoke-ExmodRemote sends down a remote shard's stdin, and the seconds of silence
+# after which the shard's script stops its test host.
+$ExmodRemoteBeatS = 15
+$ExmodRemoteSilenceS = 90
+
+# The bash script one shard runs on a remote test host through Invoke-ExmodRemote, $Sync the host's Sync-ExmodTestHost
+# result: `dotnet vstest` of the synced test assembly under $Filter with --Blame and the trx logger writing $TrxName,
+# both into results/$Name (emptied first), with stdin closed, the game install in its variable, EXDOCS_ROOT at the synced
+# docs when there are any and DOTNET_GCHeapHardLimit at $LimitGb GiB when that is not $null. The test host runs in a
+# process group of its own under `timeout` (the host's TimeoutS, then killed 30 s later), its pid in run/$Name.pid while
+# it runs, and the group is killed when the script's stdin ends or stays silent $SilenceS seconds. Exits with the test
+# host's code: 124 on the timeout, 143 when the group was stopped.
+function Get-ExmodRemoteShardScript($TestHost, $Sync, [string]$Name, [string]$Filter, [string]$TrxName, $LimitGb, [int]$SilenceS) {
+  $q = { param($t) ConvertTo-ExmodBashWord $t }
+  $dotnet = if ($TestHost.Dotnet.StartsWith('~/')) { '"$HOME"/' + (& $q $TestHost.Dotnet.Substring(2)) } else { & $q $TestHost.Dotnet }
+  $results = "$($Sync.Base)/results/$Name"
+  $lines = @(
+    'exec 3<&0'
+    "r=$(& $q $results)"
+    "pidfile=$(& $q "$($Sync.Base)/run/$Name.pid")"
+    'rm -rf "$r"; mkdir -p "$r"'
+    "cd $(& $q (Split-Path $Sync.Dll -Parent))"
+    "export $($Sync.GameVariable)=$(& $q $Sync.Game)"
+  )
+  if ($Sync.Docs) { $lines += "export EXDOCS_ROOT=$(& $q $Sync.Docs)" }
+  if ($null -ne $LimitGb) { $lines += ('export DOTNET_GCHeapHardLimit=0x{0:X}' -f ([int64]$LimitGb * 1GB)) }
+  $lines += @(
+    "setsid timeout -k 30 $($TestHost.TimeoutS) $dotnet vstest $(& $q $Sync.Dll) $(& $q "--TestCaseFilter:$Filter") --Blame `"--ResultsDirectory:`$r`" $(& $q "--logger:trx;LogFileName=$TrxName") </dev/null 3<&- &"
+    'p=$!'
+    'echo "$p" > "$pidfile"'
+    "( while read -r -t $SilenceS _ <&3; do :; done; kill -TERM -- -`$p 2>/dev/null; sleep 5; kill -KILL -- -`$p 2>/dev/null ) &"
+    'w=$!'
+    'wait "$p"; rc=$?'
+    'kill "$w" 2>/dev/null'
+    'rm -f "$pidfile"'
+    'exit "$rc"'
+  )
+  return ($lines -join "`n") + "`n"
+}
+
+# Copies the results folder results/$Name of a shard on $TestHost ($Sync its Sync-ExmodTestHost result) into the local
+# folder $Dir. Returns $null, or the line saying the copy failed.
+function Receive-ExmodRemoteResults($TestHost, $Sync, [string]$Name, [string]$Dir) {
+  $out = & rsync @(Get-ExmodRsyncArgs $TestHost) "$($TestHost.Target):$($Sync.Base)/results/$Name/" "$($Dir.TrimEnd('/'))/" 2>&1
+  if ($LASTEXITCODE -eq 0) { return $null }
+  return "results not brought back from $($TestHost.Name) (rsync exit $LASTEXITCODE): $(@($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) | Select-Object -Last 1)"
 }
 
 # The types a C# file declares: { Name; Indent; Start }, Indent the column of the declaration and Start its offset in $Text.
@@ -1808,7 +2140,9 @@ function Invoke-Test([string[]]$Argv) {
           Add-Member -NotePropertyName PartFilter -NotePropertyValue "($filter)&($($shards[$i].Filter))" -PassThru -Force |
           Add-Member -NotePropertyName Share -NotePropertyValue $share -PassThru -Force |
           Add-Member -NotePropertyName Log -NotePropertyValue ($item.Log -replace '\.log$', "-$name.log") -PassThru -Force |
-          Add-Member -NotePropertyName Blame -NotePropertyValue "$($item.Blame)-$name" -PassThru -Force
+          Add-Member -NotePropertyName Blame -NotePropertyValue "$($item.Blame)-$name" -PassThru -Force |
+          Add-Member -NotePropertyName RemoteHost -NotePropertyValue $shards[$i].Host -PassThru -Force |
+          Add-Member -NotePropertyName Needle -NotePropertyValue ('exmod-shard:' + ("$($item.Blame)-$name" -replace '[^A-Za-z0-9._/-]', '_')) -PassThru -Force
       }
       continue
     }
@@ -1860,6 +2194,17 @@ function Invoke-Test([string[]]$Argv) {
         if (Test-Path -LiteralPath $item.Blame) { Remove-Item -LiteralPath $item.Blame -Recurse -Force }
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $item.Log) | Out-Null
       }
+      $syncs = @{}
+      foreach ($item in @($units | Where-Object { $_.RemoteHost -and $_.BuildOk })) {
+        $key = "$($item.RemoteHost.Name)|$($item.Version)|$($item.Project)"
+        if (-not $syncs.ContainsKey($key)) {
+          $watch = [System.Diagnostics.Stopwatch]::StartNew()
+          $syncs[$key] = Sync-ExmodTestHost $item.RemoteHost $item
+          if ($syncs[$key].Ok) { Write-Host ("remote: {0}/{1} synced to {2} in {3:0.0} s" -f $item.Version, $item.Project, $item.RemoteHost.Name, $watch.Elapsed.TotalSeconds) }
+          else { Write-Host "remote: $($syncs[$key].Error)" }
+        }
+        $item | Add-Member -NotePropertyName Sync -NotePropertyValue $syncs[$key] -Force
+      }
       Write-Host "Running tests in parallel..."
       # A -Parallel runspace sees none of this script's functions; the parser goes in as its text.
       $failuresFn = ${function:Get-ExmodTestFailures}.ToString()
@@ -1877,8 +2222,12 @@ function Invoke-Test([string[]]$Argv) {
       $timesFn = ${function:Write-ExmodTestTimes}.ToString()
       $timesRootFn = ${function:Get-ExmodTestTimesRoot}.ToString()
       $stopHostsFn = ${function:Stop-ExmodTestHosts}.ToString()
+      $remoteFns = @('ConvertTo-ExmodBashWord', 'Get-ExmodSsh', 'Get-ExmodSshOptions', 'Get-ExmodRemoteCommand', 'Get-ExmodRsyncArgs',
+        'Invoke-ExmodRemote', 'Get-ExmodRemoteShardScript', 'Receive-ExmodRemoteResults') | ForEach-Object { @{ Name = $_; Text = (Get-Item "function:$_").ScriptBlock.ToString() } }
+      $remoteBeatS = $ExmodRemoteBeatS
+      $remoteSilenceS = $ExmodRemoteSilenceS
       $stopOn = $stopOnRed
-      $needles = @($units | Where-Object { $_.Part } | ForEach-Object { "$($_.Blame)" })
+      $needles = @($units | Where-Object { $_.Part } | ForEach-Object { if ($_.RemoteHost) { $_.Needle } else { "$($_.Blame)" } })
       $runId = Get-ExmodRunId
       $runRoot = $RepoRoot
       $runTree = Get-ExmodRunTree $RepoRoot
@@ -1902,6 +2251,7 @@ function Invoke-Test([string[]]$Argv) {
           ${function:Write-ExmodTestTimes} = $using:timesFn
           ${function:Get-ExmodTestTimesRoot} = $using:timesRootFn
           ${function:Stop-ExmodTestHosts} = $using:stopHostsFn
+          foreach ($fn in $using:remoteFns) { Set-Item -Path "function:$($fn.Name)" -Value ([scriptblock]::Create($fn.Text)) }
           $stopOn = $using:stopOn
           $needles = $using:needles
           $stop = $using:stop
@@ -1910,6 +2260,7 @@ function Invoke-Test([string[]]$Argv) {
           $runTree = $using:runTree
           $started = $using:started
           $item = $_
+          $remote = $item.RemoteHost
           $wave = $using:wave
           $gateKey = { param($seq) "$wave/$seq" }
           if (-not $item.BuildOk) {
@@ -1945,6 +2296,14 @@ function Invoke-Test([string[]]$Argv) {
             }
           }
           if (& $abort) { return (& $abandon) }
+          if ($remote -and -not $item.Sync.Ok) {
+            $started[$mine] = $true
+            [void](Add-ExmodTestRunRecord $runId $runRoot $runTree $label $recordPart ([bool]$filter) $runFilter 0 0 @() '' $recordShard -Stopped)
+            return [pscustomobject]@{
+              Name = "$($item.Version)/$($item.Project)"; Ok = $false; Line = $item.Sync.Error; Failures = @(); Total = $null
+              Log = $item.Log; Part = $item.Part; Shard = $true
+            }
+          }
           $limitGb = $item.Share.LimitGb
           $shareGb = $item.Share.ShareGb
           $shareSource = $item.Share.ShareSource
@@ -1959,14 +2318,27 @@ function Invoke-Test([string[]]$Argv) {
             $hostExit = $null
             $gaveUp = $false
             $killed = $false
+            $remoteError = $null
             try {
-              $reservation = Lock-ExmodMemory -Gb $shareGb -Label $label -Filtered:([bool]$filter) -Source $shareSource -HoldFile $using:holdFile -OnWait { $started[$mine] = $true } -Abort $abort
-              $started[$mine] = $true
-              $sampler = Start-ExmodMemorySampler $item.Blame $reservation.Record
-              $hostWatch = [System.Diagnostics.Stopwatch]::StartNew()
-              $out = & $dotnet @attemptArgs 2>&1
-              $out = @($out | Where-Object { "$_" -notmatch '^\s*Results File: .*run-.*\.trx\s*$' })
-              $ranExit = $LASTEXITCODE
+              if ($remote) {
+                $started[$mine] = $true
+                $hostWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                $resultsName = Split-Path $item.Blame -Leaf
+                $script = Get-ExmodRemoteShardScript $remote $item.Sync $resultsName $runFilter $trxName $limitGb $using:remoteSilenceS
+                $ran = Invoke-ExmodRemote $remote $script $item.Needle $using:remoteBeatS
+                $out = @($ran.Lines | Where-Object { "$_" -notmatch '^\s*Results File: .*run-.*\.trx\s*$' })
+                $ranExit = $ran.Exit
+                $remoteError = Receive-ExmodRemoteResults $remote $item.Sync $resultsName $item.Blame
+              }
+              else {
+                $reservation = Lock-ExmodMemory -Gb $shareGb -Label $label -Filtered:([bool]$filter) -Source $shareSource -HoldFile $using:holdFile -OnWait { $started[$mine] = $true } -Abort $abort
+                $started[$mine] = $true
+                $sampler = Start-ExmodMemorySampler $item.Blame $reservation.Record
+                $hostWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                $out = & $dotnet @attemptArgs 2>&1
+                $out = @($out | Where-Object { "$_" -notmatch '^\s*Results File: .*run-.*\.trx\s*$' })
+                $ranExit = $LASTEXITCODE
+              }
               $hostWatch.Stop()
               $hostOut = $out
               $hostExit = $ranExit
@@ -2040,6 +2412,22 @@ function Invoke-Test([string[]]$Argv) {
 
           if (-not $ok -and $null -ne $item.Share.FilterLimitGb -and $env:EXMOD_HEAVY -ne '1' -and ($out | Select-String -Pattern 'OutOfMemoryException' -Quiet)) {
             $line = "$(($line | Out-String).Trim()) (ran under the $limitGb GiB filter limit; EXMOD_HEAVY=1 runs it under $($item.Share.HeavyGb) GiB)"
+          }
+
+          if ($remote) {
+            if ($ranExit -eq 255) {
+              $ok = $false
+              $line = "lost ssh to $($remote.Name) ($($remote.Target)), exit 255: $(@($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) | Select-Object -Last 1)"
+            }
+            elseif ($ranExit -eq 124) {
+              $ok = $false
+              $line = "timed out on $($remote.Name) after $($remote.TimeoutS) s"
+            }
+            elseif ($remoteError) {
+              $ok = $false
+              $line = $remoteError
+            }
+            else { $line = "$(($line | Out-String).Trim()) (on $($remote.Name))" }
           }
 
           $failures = @(Get-ExmodTestFailures $out)

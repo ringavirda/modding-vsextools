@@ -22,10 +22,13 @@ TESTS = ["Mod.Tests.Law.A", "Mod.Tests.Law.B", "Mod.Tests.Law.C", "Mod.Tests.Law
 # names the filter selects, appending its argv to TEST_LISTS; TEST_LIST_FAIL makes it exit 1 writing nothing.
 # `test ... [--filter <f>]` evaluates f (terms <Property>[!]~|=<value>, `\` escapes, `&`, `|` and parentheses), appends
 # its argv to TEST_ARGV, writes the trx its logger names (every test 1 s) and prints the VSTest summary, failing the
-# test TEST_FAIL names. A run whose filter contains TEST_DIE prints an aborted host and exits 1 with no summary; one
-# whose filter contains TEST_NOMATCH prints dotnet's no-match line and exits 0.
+# test TEST_FAIL names. `vstest <dll> --TestCaseFilter:<f> --ResultsDirectory:<d> --logger:trx;LogFileName=<n>` runs the
+# same way, appending {argv, cwd, game, docs} (VINTAGE_STORY and EXDOCS_ROOT) to TEST_REMOTE instead. A run whose
+# filter contains TEST_DIE prints an aborted host and exits 1 with no summary; one whose filter contains TEST_NOMATCH
+# prints dotnet's no-match line and exits 0; one whose filter contains TEST_SLOW appends its pid to TEST_PIDS and
+# sleeps 60 s first.
 STUB = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 tests = %r
 a = sys.argv[1:]
 
@@ -76,7 +79,14 @@ def parse(f):
 def select(f):
     return [n for n in tests if not f or parse(f)(n)]
 
-if a[:1] == ["vstest"]:
+def opt(prefix):
+    return ([x[len(prefix):] for x in a if x.startswith(prefix)] or [""])[0]
+
+if a[:1] == ["vstest"] and "--ListFullyQualifiedTests" not in a:
+    f, rd, lg = opt("--TestCaseFilter:"), opt("--ResultsDirectory:"), opt("--logger:trx;LogFileName=")
+    open(os.environ["TEST_REMOTE"], "a").write(json.dumps({"argv": a, "cwd": os.getcwd(), "game": os.environ.get("VINTAGE_STORY"),
+                                                          "docs": os.environ.get("EXDOCS_ROOT")}) + "\n")
+elif a[:1] == ["vstest"]:
     open(os.environ["TEST_LISTS"], "a").write(json.dumps(a) + "\n")
     if os.environ.get("TEST_LIST_FAIL"):
         print("listing failed")
@@ -89,10 +99,16 @@ if a[:1] == ["vstest"]:
             names.append(n.split("(")[0])
     open(target, "w").write("".join(n + "\n" for n in names))
     sys.exit(0)
-if a[:1] != ["test"]:
+elif a[:1] != ["test"]:
     sys.exit(0)
-f = a[a.index("--filter") + 1] if "--filter" in a else ""
-open(os.environ["TEST_ARGV"], "a").write(json.dumps(a) + "\n")
+else:
+    f = a[a.index("--filter") + 1] if "--filter" in a else ""
+    rd = a[a.index("--results-directory") + 1] if "--results-directory" in a else ""
+    lg = opt("trx;LogFileName=")
+    open(os.environ["TEST_ARGV"], "a").write(json.dumps(a) + "\n")
+if os.environ.get("TEST_SLOW") and os.environ["TEST_SLOW"] in f:
+    open(os.environ["TEST_PIDS"], "a").write("%%d\n" %% os.getpid())
+    time.sleep(60)
 if os.environ.get("TEST_DIE") and os.environ["TEST_DIE"] in f:
     print("The active test run was aborted. Reason: Test host process crashed")
     sys.exit(1)
@@ -101,12 +117,10 @@ if os.environ.get("TEST_NOMATCH") and os.environ["TEST_NOMATCH"] in f:
     sys.exit(0)
 hit = select(f)
 bad = [n for n in hit if n == os.environ.get("TEST_FAIL")]
-lg = [x for x in a if x.startswith("trx;LogFileName=")]
 if lg:
-    rd = a[a.index("--results-directory") + 1]
     os.makedirs(rd, exist_ok=True)
     ns = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"
-    with open(os.path.join(rd, lg[0].split("=", 1)[1]), "w") as t:
+    with open(os.path.join(rd, lg), "w") as t:
         t.write('<?xml version="1.0" encoding="UTF-8"?><TestRun xmlns="%%s"><Results>' %% ns)
         for i, n in enumerate(hit):
             t.write('<UnitTestResult testId="t%%d" duration="00:00:01.0000000" outcome="%%s"/>' %% (i, "Failed" if n in bad else "Passed"))
