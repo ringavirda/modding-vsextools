@@ -191,7 +191,13 @@ or when the `-Filter` names a class of the heavy list (`heavy-tests.txt` at the 
 `EXMOD_RUN_TRIGGER=landing:...` is never refused. Under `EXMOD_HEAVY=1` a `-Filter` or `-Affected` run splits each assembly's selected
 test methods into up to four test hosts at once (`-Shards <n>`, cut to the memory shares the budget holds; 1 runs one
 host), balanced by the per-test seconds recorded under `~/.cache/exmod/test-times`, and merges their counts, failures
-and times into one result. The scripts are PowerShell 7; `exmod.sh`
+and times into one result. Shards may run on other machines over ssh: the lines of the file
+`~/.config/exmod/hosts` (or `$EXMOD_TEST_HOSTS`, `;` between lines, `none` for no host) are
+`<name> <ssh target> <memory GiB> <threads> [wsl=<distro>] [dotnet=<path>] [timeout=<minutes>]`; the run syncs the
+checkout, the built test output, the exlib source, the docs and the dedicated-server install of the series to the host
+by content (rsync), starts each shard there as `dotnet vstest` under the server install's assets, and copies its
+results back, so it merges like a local shard (`... (on <name>)`). A host that cannot be reached fails its shards by
+name; a link that stops ends the test process there. The scripts are PowerShell 7; `exmod.sh`
 installs `pwsh` when the machine has none, into the workspace root's `.dotnet/tools` when an
 `exmod.workspace.json` is above the checkout, else into the checkout's own.
 

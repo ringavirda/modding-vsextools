@@ -2620,6 +2620,22 @@ that fails, ends with no summary or matches none of its tests fails the run. One
 saying why, when the filter selects fewer than two methods, the listing fails or a shard's filter would pass 100000
 characters.
 
+Shards may run on other machines. The lines of $EXMOD_TEST_HOSTS (`;` between lines, `none` for no host), else of
+~/.config/exmod/hosts, are `<name> <ssh target> <memory GiB> <threads> [wsl=<distro>] [dotnet=<path>] [timeout=<minutes>]`
+(`#` starts a comment): the memory is what the host's test hosts may take in all, the threads the most it runs at once,
+wsl= names the WSL distribution every command runs in when the ssh server is Windows (else the login shell needs bash,
+rsync, setsid and timeout), dotnet= the host's dotnet (default ~/.dotnet/dotnet) and timeout= the most minutes one test
+host there runs (default 120). Each shard goes to the place, this machine or a host, whose slots are the smallest fraction
+in use with it, ties to this machine and then the earlier host; a host's slots are its memory over the share, at most its
+threads, and they add to the count the run is cut to. Before the shards start each host used is sent, by content through
+rsync under ~/.cache/exmod/remote there, the checkout, the built test output, the exlib source, the docs folder, the
+workbench folder and the series' dedicated-server install (never a client); the shard then runs there as `dotnet vstest`
+under the same filter with the install in the series' variable, and its results are copied back and read as a local
+shard's, its result line ending `(on <name>)`. A shard reads the assets of the server install, not of this machine's
+game. The host's test process stops when the ssh ends, is silent for 90 s or passes its timeout, and `-StopOnRed` stops
+it. A host that is off, a link lost, a timeout or results that do not come back fail that shard by name; the other
+shards run. $EXMOD_SSH names the ssh program.
+
 Every test host takes a share of the machine's memory budget (MemTotal less 10 GiB, $EXMOD_MEMORY_GB sets it) before it
 starts, waiting when the budget is held, and gives it back when it ends; the units ask longest first, by the median seconds
 of each label's last 5 green unfiltered runs in all of EXMOD_MEMORY_LOG, then those with none, largest share first, manifest

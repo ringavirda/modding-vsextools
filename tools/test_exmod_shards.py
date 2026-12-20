@@ -26,7 +26,7 @@ TESTS = ["Mod.Tests.Law.A", "Mod.Tests.Law.B", "Mod.Tests.Law.C", "Mod.Tests.Law
 # same way, appending {argv, cwd, game, docs} (VINTAGE_STORY and EXDOCS_ROOT) to TEST_REMOTE instead. A run whose
 # filter contains TEST_DIE prints an aborted host and exits 1 with no summary; one whose filter contains TEST_NOMATCH
 # prints dotnet's no-match line and exits 0; one whose filter contains TEST_SLOW appends its pid to TEST_PIDS and
-# sleeps 60 s first.
+# sleeps 60 s first; one whose filter contains the needle of TEST_DELAY (`<needle>:<seconds>`) sleeps that long first.
 STUB = r'''#!/usr/bin/env python3
 import json, os, sys, time
 tests = %r
@@ -109,6 +109,8 @@ else:
 if os.environ.get("TEST_SLOW") and os.environ["TEST_SLOW"] in f:
     open(os.environ["TEST_PIDS"], "a").write("%%d\n" %% os.getpid())
     time.sleep(60)
+if os.environ.get("TEST_DELAY") and os.environ["TEST_DELAY"].split(":")[0] in f:
+    time.sleep(float(os.environ["TEST_DELAY"].split(":")[1]))
 if os.environ.get("TEST_DIE") and os.environ["TEST_DIE"] in f:
     print("The active test run was aborted. Reason: Test host process crashed")
     sys.exit(1)
@@ -153,9 +155,11 @@ def tsv(rows):
 
 class Run:
     """One stubbed `exmod test` run: out, runs (argv of each test host), lists (argv of each listing), records (the
-    run log's rows) and times (the per-test file names of the run, by run directory)."""
+    run log's rows) and times (the per-test file names of the run, by run directory). `prepare(dir, repo)` runs
+    once the repository and the dotnet stub exist and returns more environment; `inspect(dir, repo)` runs after
+    the run, before the folders go, and its value is `found`."""
 
-    def __init__(self, args, env_extra=None, body="", times=None, heavy=True):
+    def __init__(self, args, env_extra=None, body="", times=None, heavy=True, prepare=None, inspect=None):
         assert PWSH
         with tempfile.TemporaryDirectory() as d:
             repo = os.path.join(d, "repo")
@@ -168,11 +172,12 @@ class Run:
                 for name, rows in files.items():
                     touch(os.path.join(store, run_id, name), tsv(rows))
                 os.utime(os.path.join(store, run_id), (1_000_000 + age, 1_000_000 + age))
+            extra = prepare(d, repo) if prepare else {}
             argv = os.path.join(d, "argv.log")
             lists = os.path.join(d, "lists.log")
             env = exmod_env(os.path.join(d, "local"), TEST_REPO=repo, TEST_STUB=stub, TEST_ARGV=argv, TEST_LISTS=lists,
                             EXMOD_TIMES_DIR=store, EXMOD_RUN_ID="shardrun", EXMOD_PARKED=os.devnull,
-                            **({"EXMOD_HEAVY": "1"} if heavy else {}), **(env_extra or {}))
+                            **({"EXMOD_HEAVY": "1"} if heavy else {}), **extra, **(env_extra or {}))
             done = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command",
                                    exmod_script(RUN % (body, args))], env=env, capture_output=True, text=True)
             self.out = done.stdout + done.stderr
@@ -181,6 +186,7 @@ class Run:
             self.records = self._lines(env["EXMOD_RUN_LOG"])
             here = os.path.join(store, "shardrun")
             self.files = sorted(os.listdir(here)) if os.path.isdir(here) else []
+            self.found = inspect(d, repo) if inspect else None
 
     @staticmethod
     def _lines(path):
