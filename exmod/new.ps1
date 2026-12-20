@@ -1021,8 +1021,7 @@ jobs:
   # braces, then dotnet format applies the copied .editorconfig, which puts the braces back.
   & (Resolve-CSharpier) format $dest | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "CSharpier failed over $dest." }
-  dotnet format whitespace $dest --folder | Out-Host
-  if ($LASTEXITCODE -ne 0) { throw "dotnet format failed over $dest." }
+  Invoke-DotnetFormatWhitespace $dest
 
   Push-Location $dest
   try {

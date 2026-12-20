@@ -2197,6 +2197,40 @@ function Resolve-CSharpier() {
   return $local
 }
 
+# The dotnet format pass over one directory, run at diagnostic verbosity so its report can be read. Without an
+# .editorconfig in reach dotnet format exits 0 and formats to its defaults - Allman braces, four-space indent -
+# which leaves CSharpier's output standing. So the pass throws when the report names no .editorconfig or no
+# formatted-files line, when it loads no file of a directory that holds C# files, and when it changes nothing
+# while a lone `{` line stands. A report without an .editorconfig line is retried once. A directory with no
+# C# files is skipped.
+function Invoke-DotnetFormatWhitespace([string]$Dir) {
+  $files = @(Get-ChildItem -LiteralPath $Dir -Recurse -File -Filter '*.cs' |
+    Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' })
+  if ($files.Count -eq 0) { return }
+  for ($attempt = 1; $attempt -le 2; $attempt++) {
+    $report = @(dotnet format whitespace $Dir --folder --verbosity diagnostic 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) {
+      $report | Where-Object { $_ -notmatch '^Formatted code file ' } | ForEach-Object { Write-Host $_ }
+      throw "dotnet format exited $LASTEXITCODE on $Dir"
+    }
+    if ($report -match "is using configuration from '.*\.editorconfig'") { break }
+  }
+  if (-not ($report -match "is using configuration from '.*\.editorconfig'")) {
+    throw "dotnet format read no .editorconfig for $Dir; its formatting would be the defaults."
+  }
+  $summary = @($report | Where-Object { $_ -match '^Formatted \d+ of \d+ files' })
+  if ($summary.Count -eq 0 -or $summary[-1] -match '^Formatted \d+ of 0 files') {
+    throw "dotnet format loaded no file under $Dir ($($files.Count) C# files there)."
+  }
+  Write-Host $summary[-1]
+  if ($summary[-1] -match '^Formatted 0 of ') {
+    $allman = @($files | Where-Object { Select-String -LiteralPath $_.FullName -Pattern '^\s*\{\s*$' -Quiet })
+    if ($allman.Count -gt 0) {
+      throw "dotnet format changed nothing under $Dir and $($allman.Count) files still hold Allman braces, first $($allman[0].FullName)."
+    }
+  }
+}
+
 function Invoke-Format([string[]]$Argv) {
   $check = Get-Flag $Argv '-Check'
   $dirs = @(Get-ExmodSourceRoots) + @(@('infra') | Where-Object { Test-Path (Join-Path $RepoRoot $_) })
@@ -2219,10 +2253,7 @@ function Invoke-Format([string[]]$Argv) {
       if ($LASTEXITCODE -ne 0) { throw "csharpier exited $LASTEXITCODE" }
     }
 
-    foreach ($dir in $dirs) {
-      dotnet format whitespace $dir --folder
-      if ($LASTEXITCODE -ne 0) { throw "dotnet format exited $LASTEXITCODE on $dir" }
-    }
+    foreach ($dir in $dirs) { Invoke-DotnetFormatWhitespace ([IO.Path]::Combine($RepoRoot, $dir)) }
 
     if ($check) {
       if (git status --porcelain -- @dirs) {
