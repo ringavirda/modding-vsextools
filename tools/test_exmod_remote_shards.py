@@ -94,8 +94,7 @@ err.join()
 sys.exit(code)
 '''
 
-# Each run shares one test output with a real ExpandedLib.Testing.dll (ExlibSource pointing at the exlib folder of the
-# run), the server install of 1.22 and a docs folder.
+# C# of the test output's ExpandedLib.Testing.dll: ExlibSource names the exlib folder a remote host is sent.
 METADATA_CS = ('using System.Reflection; [assembly: AssemblyMetadata("ExlibSource", "%s")] '
                'namespace M { public class Marker { } }')
 
@@ -298,7 +297,7 @@ class CommandStringTests(unittest.TestCase):
         self.assertIn(f"RSYNC -a --checksum --mkpath {opts}\n", out + "\n")
 
     def test_the_assembly_metadata_of_a_dll_made_by_add_type_reads_back_and_a_missing_key_or_file_is_null(self):
-        # Fails when the attribute is read by position (the wrong key returns the value) or a non-assembly throws.
+        # Fails when the key is not compared (a missing key returns the value) or a non-assembly throws.
         with tempfile.TemporaryDirectory() as d:
             dll = os.path.join(d, "m.dll")
             make_dll(dll, "/some/exlib")
@@ -386,7 +385,7 @@ class RemoteRunTests(unittest.TestCase):
         self.assertRegex(r.out, r"PASS  1\.22/A\.Tests", r.out)
 
     def test_a_dead_test_process_there_fails_the_shard_with_its_line(self):
-        # Fails when the remote exit is read as the shard's pass: the run then ends green.
+        # Fails when a dead remote shard loses its "(on fake)" or reads as a pass.
         r = Remote(env_extra={"TEST_DIE": "Law.B"})
         self.assertRegex(r.out, r"shard2\s+NO TEST SUMMARY.*\(on fake\)", r.out)
         self.assertIn("1 test run(s) failed", r.out)
@@ -398,13 +397,13 @@ class RemoteRunTests(unittest.TestCase):
         self.assertEqual([], r.found["left"])
 
     def test_results_that_do_not_come_back_fail_the_shard_naming_the_host(self):
-        # Fails when the copy's exit code is not read: the shard then reads its (empty) output and the run differs.
+        # Fails when the copy's exit code is not read: the shard then reads its output and says nothing of the copy.
         r = Remote(env_extra={"FAKE_SSH_RSYNC_FAIL": "/results/"})
         self.assertRegex(r.out, r"shard2\s+results not brought back from fake \(rsync exit \d+\)", r.out)
         self.assertIn("FAIL  1.22/A.Tests", r.out)
 
     def test_a_red_shard_here_with_stop_on_red_kills_the_shard_there(self):
-        # Fails when the remote shard's needle is not the ssh's last argument: the ssh and the test process there go on.
+        # Fails when the stop does not reach the ssh of the remote shard: it runs on and ends unstopped.
         r = Remote(args=LAW + ", '-StopOnRed'", env_extra={"EXMOD_PROC_DIR": "/proc", "TEST_SLOW": "Law.B", "TEST_FAIL": "Mod.Tests.Law.A",
                                                            "TEST_DELAY": "Law.A:4"})
         self.assertIn("Stopped on red: 1.22/A.Tests/shard1 failed first; 1 part(s) stopped or not started.", r.out)
