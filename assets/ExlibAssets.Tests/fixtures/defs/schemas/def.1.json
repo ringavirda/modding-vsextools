@@ -1,0 +1,403 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://exlib/schemas/def.1.json",
+  "title": "Expanded definition, schema 1",
+  "description": "A compact definition of a block, an item or a set of recipes, or an archetype of rows for definitions to share. The build expands it to vanilla JSON; a key the dialect does not name is written as it stands. In a definition a key whose value is null takes the archetype's row of that name at its own place, and the archetype key places every row the definition does not name.",
+  "type": "object",
+  "required": [
+    "schema",
+    "kind"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "kind": {
+      "enum": [
+        "block",
+        "item",
+        "recipe"
+      ]
+    },
+    "code": {
+      "type": "string",
+      "minLength": 1
+    },
+    "archetype": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+:[a-z0-9_-]+$"
+    },
+    "rows": {
+      "description": "Archetype files only: the keys definitions of the archetype share, in output order, in the dialect of the kind.",
+      "type": "object",
+      "minProperties": 1
+    },
+    "recipes": {
+      "description": "Recipe files only.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "output": {
+            "$ref": "#/$defs/ingredient"
+          },
+          "ingredients": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/ingredient"
+            }
+          }
+        }
+      }
+    },
+    "class": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "entityClass": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "variants": {
+      "description": "Variant groups in order: a list of states, or the name of a worldproperty.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "type": "string",
+            "minLength": 1
+          }
+        ]
+      }
+    },
+    "shape": {
+      "description": "A shape path, or an object: base, spun (sides: rotateYByType for the four side states), selective (stage: every element the stage adds, with /* appended, as selectiveElements); any other key is written as it stands.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "required": [
+            "base"
+          ],
+          "properties": {
+            "base": {
+              "type": "string",
+              "minLength": 1
+            },
+            "spun": {
+              "const": "sides"
+            },
+            "selective": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "stage"
+              ],
+              "properties": {
+                "stage": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "textures": {
+      "description": "A texture code to a path, or to an object.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "layout": {
+      "description": "The layout file's name; written as attributes.layout.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "material": {
+      "description": "Written as blockmaterial.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "sounds": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "tab": {
+      "description": "A creative-tab pattern for the general tab and the mod's own, or an object of tab to pattern or patterns; written as creativeinventory.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "stages": {
+      "description": "Construction stages; written as the ExRightClickConstructable entity behaviour.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/stage"
+      }
+    },
+    "attributes": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "behaviors": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/behavior"
+      }
+    },
+    "entityBehaviors": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/behavior"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "rows"
+        ]
+      },
+      "then": {
+        "properties": {
+          "code": false,
+          "archetype": false,
+          "recipes": false
+        }
+      },
+      "else": {
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "recipe"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "recipes"
+          ],
+          "properties": {
+            "code": false,
+            "archetype": false
+          }
+        },
+        "else": {
+          "required": [
+            "code"
+          ],
+          "properties": {
+            "recipes": false
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "ingredient": {
+      "description": "One payment or item of a recipe: a code, or an object that names it. type defaults to item and quantity to 1.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "required": [
+            "code"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "item",
+                "block"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "minLength": 1
+            },
+            "quantity": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "billEntry": {
+      "description": "A payment: an object with a code, or a named generator called by its key, as { \"rod\": 2 }. A name without a domain is read as <domain>:rcc-ingredient-<name>.",
+      "type": "object",
+      "minProperties": 1,
+      "if": {
+        "required": [
+          "code"
+        ]
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "enum": [
+              "item",
+              "block"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "else": {
+        "maxProperties": 1
+      }
+    },
+    "stage": {
+      "description": "One construction stage: bill is requireStacks, elements addElements, hide removeElements; any other key is written as it stands.",
+      "type": "object",
+      "properties": {
+        "bill": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/billEntry"
+          }
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "hide": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "behavior": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    }
+  }
+}

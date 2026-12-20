@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "kind": "item",
+  "code": "burden",
+  "class": "iiex.ItemBurden",
+  "maxstacksize": null,
+  "storageFlags": 257,
+  "materialDensity": 300,
+  "shape": null,
+  "textures": {
+    "quartz": "game:block/coal/orecoalmix"
+  },
+  "heldTpIdleAnimation": "holdbothhands",
+  "heldRightReadyAnimation": "holdbothhands",
+  "tab": {
+    "general": "*",
+    "items": "*",
+    "iiex": "*"
+  },
+  "guiTransform": null,
+  "tpHandTransform": null,
+  "groundTransform": null,
+  "behaviors": [
+    {
+      "name": "GroundStorable",
+      "properties": {
+        "layout": "SingleCenter",
+        "placeRemoveSound": "game:sounds/player/build",
+        "upSolid": false,
+        "collisionBox": {
+          "x1": 0,
+          "y1": 0,
+          "z1": 0,
+          "x2": 1.0,
+          "y2": 0.19375,
+          "z2": 1.0
+        }
+      }
+    }
+  ],
+  "archetype": "iiex:looseheap"
+}

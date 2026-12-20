@@ -1,0 +1,533 @@
+{
+  "schema": 1,
+  "kind": "block",
+  "code": "forming",
+  "class": "iiex.BlockShaper",
+  "material": "Metal",
+  "sounds": {
+    "walk": "game:walk/stone",
+    "place": "game:block/anvil",
+    "break": "game:block/chute",
+    "hit": "game:block/chute"
+  },
+  "maxstacksize": 1,
+  "attributes": {
+    "handbook": {
+      "page": "iiex-machinetools",
+      "groupBy": [
+        "forming-shaper-*"
+      ]
+    },
+    "machinekind": "iiex:shaper",
+    "principalCell": {
+      "collisionBoxes": [
+        {
+          "x1": 0.125,
+          "y1": 0.0,
+          "z1": 0.1875,
+          "x2": 0.875,
+          "y2": 0.125,
+          "z2": 0.75
+        },
+        {
+          "x1": 0.1875,
+          "y1": 0.3125,
+          "z1": 0.1875,
+          "x2": 0.8125,
+          "y2": 1.0625,
+          "z2": 0.875
+        },
+        {
+          "x1": 0.3125,
+          "y1": 0.625,
+          "z1": 0.875,
+          "x2": 0.6875,
+          "y2": 1.0,
+          "z2": 1.375
+        }
+      ],
+      "selectionBoxes": [
+        {
+          "x1": 0.125,
+          "y1": 0.0,
+          "z1": 0.1875,
+          "x2": 0.875,
+          "y2": 0.125,
+          "z2": 0.75
+        },
+        {
+          "x1": 0.1875,
+          "y1": 0.3125,
+          "z1": 0.1875,
+          "x2": 0.8125,
+          "y2": 1.0625,
+          "z2": 0.875
+        },
+        {
+          "x1": 0.3125,
+          "y1": 0.625,
+          "z1": 0.875,
+          "x2": 0.6875,
+          "y2": 1.0,
+          "z2": 1.375
+        }
+      ],
+      "particleCollisionBoxes": [
+        {
+          "x1": 0.125,
+          "y1": 0.0,
+          "z1": 0.1875,
+          "x2": 0.875,
+          "y2": 0.125,
+          "z2": 0.75
+        },
+        {
+          "x1": 0.1875,
+          "y1": 0.3125,
+          "z1": 0.1875,
+          "x2": 0.8125,
+          "y2": 1.0625,
+          "z2": 0.875
+        },
+        {
+          "x1": 0.3125,
+          "y1": 0.625,
+          "z1": 0.875,
+          "x2": 0.6875,
+          "y2": 1.0,
+          "z2": 1.375
+        },
+        {
+          "x1": -0.125,
+          "y1": -0.0625,
+          "z1": 0.0625,
+          "x2": 0.0,
+          "y2": 0.8125,
+          "z2": 0.9375
+        }
+      ],
+      "controls": [
+        {
+          "id": "foot",
+          "box": {
+            "x1": 0.125,
+            "y1": 0.0,
+            "z1": 0.1875,
+            "x2": 0.875,
+            "y2": 0.125,
+            "z2": 0.75
+          }
+        },
+        {
+          "id": "window",
+          "box": {
+            "x1": 0.1875,
+            "y1": 0.3125,
+            "z1": 0.1875,
+            "x2": 0.8125,
+            "y2": 1.0625,
+            "z2": 0.875
+          }
+        },
+        {
+          "id": "window",
+          "box": {
+            "x1": 0.3125,
+            "y1": 0.625,
+            "z1": 0.875,
+            "x2": 0.6875,
+            "y2": 1.0,
+            "z2": 1.375
+          }
+        }
+      ],
+      "doors": [
+        {
+          "control": "westcover",
+          "opening": [],
+          "open": [
+            {
+              "x1": -0.125,
+              "y1": -0.0625,
+              "z1": 0.0625,
+              "x2": 0.0,
+              "y2": 0.8125,
+              "z2": 0.9375
+            }
+          ],
+          "shut": [],
+          "openCollides": false
+        }
+      ]
+    },
+    "controls": [
+      {
+        "id": "westcover",
+        "kind": "door",
+        "alsoIds": [],
+        "stage": 0
+      },
+      {
+        "id": "window",
+        "kind": "control",
+        "alsoIds": [
+          "arbor"
+        ],
+        "stage": 0
+      },
+      {
+        "id": "cutter",
+        "kind": "control",
+        "alsoIds": [],
+        "stage": 0
+      },
+      {
+        "id": "foot",
+        "kind": "control",
+        "alsoIds": [],
+        "stage": 0
+      }
+    ],
+    "fillerOffsets": [
+      {
+        "x": 0,
+        "y": 0,
+        "z": -1,
+        "behaviors": [
+          {
+            "code": "exlib.BEBehaviorNetworkMember",
+            "face": "east",
+            "properties": {
+              "networkType": "mpshaft"
+            }
+          }
+        ],
+        "collisionBoxes": [
+          {
+            "x1": 0.1875,
+            "y1": 0.0,
+            "z1": 0.0,
+            "x2": 0.8125,
+            "y2": 1.0,
+            "z2": 1.1875
+          },
+          {
+            "x1": 0.8125,
+            "y1": 0.25,
+            "z1": 0.25,
+            "x2": 1.0,
+            "y2": 1.1875,
+            "z2": 0.875
+          }
+        ],
+        "selectionBoxes": [
+          {
+            "x1": 0.1875,
+            "y1": 0.0,
+            "z1": 0.0,
+            "x2": 0.8125,
+            "y2": 1.0,
+            "z2": 1.1875
+          },
+          {
+            "x1": 0.8125,
+            "y1": 0.25,
+            "z1": 0.25,
+            "x2": 1.0,
+            "y2": 1.1875,
+            "z2": 0.875
+          }
+        ],
+        "doors": [
+          {
+            "control": "westcover",
+            "opening": [],
+            "open": [],
+            "shut": [
+              {
+                "x1": 0.125,
+                "y1": 0.5625,
+                "z1": 0.1875,
+                "x2": 0.1875,
+                "y2": 1.375,
+                "z2": 1.0625
+              }
+            ],
+            "openCollides": false
+          }
+        ],
+        "allowAttach": true
+      },
+      {
+        "x": 0,
+        "y": 1,
+        "z": -2,
+        "collisionBoxes": [],
+        "selectionBoxes": []
+      },
+      {
+        "x": 0,
+        "y": 1,
+        "z": -1,
+        "collisionBoxes": [
+          {
+            "x1": 0.25,
+            "y1": 0.375,
+            "z1": -0.4375,
+            "x2": 0.75,
+            "y2": 1.0,
+            "z2": 1.375
+          },
+          {
+            "x1": 0.1875,
+            "y1": 0.0,
+            "z1": 0.0,
+            "x2": 0.8125,
+            "y2": 0.625,
+            "z2": 1.1875
+          }
+        ],
+        "selectionBoxes": [
+          {
+            "x1": 0.25,
+            "y1": 0.375,
+            "z1": -0.4375,
+            "x2": 0.75,
+            "y2": 1.0,
+            "z2": 1.375
+          },
+          {
+            "x1": 0.1875,
+            "y1": 0.0,
+            "z1": 0.0,
+            "x2": 0.8125,
+            "y2": 0.625,
+            "z2": 1.1875
+          }
+        ]
+      },
+      {
+        "x": 0,
+        "y": 1,
+        "z": 0,
+        "collisionBox": {
+          "x1": 0.3125,
+          "y1": 0.4375,
+          "z1": 0.375,
+          "x2": 0.6875,
+          "y2": 0.9375,
+          "z2": 0.625
+        },
+        "selectionBoxes": [
+          {
+            "x1": 0.3125,
+            "y1": 0.4375,
+            "z1": 0.375,
+            "x2": 0.6875,
+            "y2": 0.9375,
+            "z2": 0.625
+          }
+        ],
+        "controls": [
+          {
+            "id": "cutter",
+            "box": {
+              "x1": 0.3125,
+              "y1": 0.4375,
+              "z1": 0.375,
+              "x2": 0.6875,
+              "y2": 0.9375,
+              "z2": 0.625
+            }
+          }
+        ]
+      },
+      {
+        "x": 0,
+        "y": 1,
+        "z": 1,
+        "collisionBoxes": [],
+        "selectionBoxes": []
+      },
+      {
+        "x": 0,
+        "y": 2,
+        "z": -1,
+        "collisionBoxes": [],
+        "selectionBoxes": []
+      },
+      {
+        "x": 0,
+        "y": 2,
+        "z": 0,
+        "collisionBoxes": [],
+        "selectionBoxes": []
+      }
+    ]
+  },
+  "drops": [],
+  "variants": {
+    "type": [
+      "shaper"
+    ],
+    "side": [
+      "n",
+      "e",
+      "s",
+      "w"
+    ]
+  },
+  "behaviors": [
+    "BlockEntityInteract",
+    "ExOrientable"
+  ],
+  "shape": {
+    "base": "iiex:forming/shaper",
+    "spun": "sides",
+    "selective": {
+      "stage": 0
+    }
+  },
+  "entityClass": "iiex.BlockEntityShaper",
+  "entityBehaviors": [
+    "Animatable"
+  ],
+  "stages": [
+    {
+      "elements": [
+        "Base/Bed",
+        "Base/Ways",
+        "Base/Standard/Cube76",
+        "Base/Standard/FootN",
+        "Base/Standard/FootW",
+        "Base/Standard/FootE",
+        "Base/Standard/FootSW",
+        "Base/Standard/FootSE",
+        "Base/Standard/Cube4/Cube4Plate",
+        "Base/Standard/Cube4/Cube133",
+        "Base/Standard/Cube4/Cube132",
+        "Base/Standard/Cube4/Cube131",
+        "Base/Standard/Cube4/Cube130",
+        "Base/Standard/Cube4/Cube129",
+        "Base/Standard/Cube4/Cube128",
+        "Base/Standard/Cube4/Cube127",
+        "Base/Standard/Cube4/Cube5",
+        "Base/Standard/Cube4/Cube18",
+        "Base/Standard/Cube4/FulcrumBoss",
+        "Base/Standard/Cube4/RaiseBracket",
+        "Base/Standard/Cube4/WestCover",
+        "Base/Standard/Cube4/CoverStuds"
+      ]
+    },
+    {
+      "bill": [
+        {
+          "code": "iiex:shaper-saddle",
+          "name": "shapersaddle"
+        },
+        {
+          "code": "iiex:cast-shaper-table",
+          "name": "shapertable"
+        },
+        {
+          "code": "iiex:feedscrew",
+          "name": "shaperraisescrew"
+        },
+        {
+          "rod": 2
+        },
+        {
+          "bolt": {
+            "drawn": 8
+          }
+        }
+      ],
+      "tool": "game:hammer-*",
+      "elements": [
+        "ItemBed",
+        "TableAside",
+        "Base/Standard/Cube4/S3",
+        "Base/Standard/Cube4/RaiseScrew"
+      ]
+    },
+    {
+      "bill": [
+        {
+          "code": "iiex:mpenergy-shaft-main-ns",
+          "type": "block",
+          "name": "shaperdriveshaft"
+        },
+        {
+          "code": "iiex:pinion",
+          "name": "shaperpinion"
+        },
+        {
+          "code": "iiex:spurgear",
+          "name": "shaperspur"
+        },
+        {
+          "code": "iiex:assembly-shapercrank",
+          "name": "shapercrankset"
+        },
+        {
+          "code": "iiex:cast-shaper-rocker",
+          "name": "shaperrocker"
+        },
+        {
+          "rod": 3
+        },
+        {
+          "plate": 2
+        }
+      ],
+      "tool": "game:hammer-*",
+      "elements": [
+        "Base/Standard/Cube4/Shaft2",
+        "Base/Standard/Cube4/BullWheel",
+        "Base/Standard/Cube4/CrankBoss",
+        "Base/Standard/Cube4/CrankBracket",
+        "Base/Standard/Cube4/FulcrumPin",
+        "Base/Standard/Cube4/Rocker"
+      ]
+    },
+    {
+      "bill": [
+        {
+          "code": "iiex:shaper-ram",
+          "name": "shaperram"
+        },
+        {
+          "code": "iiex:shaper-toolhead",
+          "name": "shapertoolhead"
+        },
+        {
+          "code": "iiex:feedscrew",
+          "quantity": 2,
+          "name": "shaperfeedscrew"
+        },
+        {
+          "rod": 8
+        },
+        {
+          "plate": 3
+        }
+      ],
+      "tool": "game:hammer-*",
+      "elements": [
+        "WorkPart"
+      ]
+    }
+  ],
+  "tab": "*-n",
+  "lightAbsorption": 0,
+  "sidesolid": {
+    "all": true
+  },
+  "sideopaque": {
+    "all": false
+  },
+  "textures": {
+    "mainmaterial": "iiex:block/metal/castiron"
+  },
+  "particlesTextureCode": "mainmaterial"
+}

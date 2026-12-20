@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "kind": "item",
+  "code": "oreclinker",
+  "shape": null,
+  "textures": {
+    "quartz": "iiex:item/resource/oreclinker"
+  },
+  "archetype": "iiex:looseheap",
+  "crushingProps": {
+    "crushedStack": {
+      "type": "item",
+      "code": "game:crushed-iron"
+    },
+    "quantity": {
+      "avg": 1
+    },
+    "hardnessTier": 3
+  }
+}

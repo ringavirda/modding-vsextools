@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "kind": "item",
+  "code": "roasted-ironstone",
+  "shape": null,
+  "textures": {
+    "quartz": "iiex:item/resource/roasted-ironstone"
+  },
+  "maxstacksize": null,
+  "materialDensity": null,
+  "combustibleProps": {
+    "meltingPoint": 1482,
+    "meltingDuration": 30,
+    "smeltedRatio": 20,
+    "smeltedStack": {
+      "type": "item",
+      "code": "game:ironbloom"
+    }
+  },
+  "archetype": "iiex:looseheap"
+}

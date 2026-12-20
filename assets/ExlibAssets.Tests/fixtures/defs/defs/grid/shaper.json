@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "kind": "recipe",
+  "recipes": [
+    {
+      "name": "Shaper (from diagram)",
+      "ingredientPattern": "FWST",
+      "width": 4,
+      "height": 1,
+      "attributes": {
+        "diagram": "iiex:diagram-shaper",
+        "consumeDiagram": false
+      },
+      "showInCreatedBy": false,
+      "output": {
+        "code": "iiex:forming-shaper-n",
+        "type": "block"
+      },
+      "ingredients": {
+        "F": "iiex:cast-shaper-frame",
+        "W": "iiex:shaper-ways",
+        "S": "iiex:cast-shaper-standard",
+        "T": {
+          "code": "iiex:bolt",
+          "quantity": 3
+        }
+      }
+    }
+  ]
+}

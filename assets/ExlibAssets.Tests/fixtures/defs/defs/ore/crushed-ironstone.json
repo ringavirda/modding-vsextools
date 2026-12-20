@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "kind": "item",
+  "code": "crushed-ironstone",
+  "shape": null,
+  "textures": {
+    "quartz": "iiex:item/resource/crushed-ironstone"
+  },
+  "maxstacksize": null,
+  "materialDensity": null,
+  "combustibleProps": {
+    "meltingPoint": 1482,
+    "meltingDuration": 30,
+    "smeltedRatio": 20,
+    "smeltedStack": {
+      "type": "item",
+      "code": "game:ironbloom"
+    }
+  },
+  "archetype": "iiex:looseheap"
+}

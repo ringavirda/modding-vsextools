@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "kind": "item",
+  "code": "crushed-limestone",
+  "shape": null,
+  "textures": {
+    "quartz": "game:item/resource/crushed/quartz"
+  },
+  "archetype": "iiex:looseheap"
+}

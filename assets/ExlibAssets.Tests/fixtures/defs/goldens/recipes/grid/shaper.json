@@ -1,0 +1,40 @@
+[
+  {
+    "name": "Shaper (from diagram)",
+    "ingredientPattern": "FWST",
+    "width": 4,
+    "height": 1,
+    "attributes": {
+      "diagram": "iiex:diagram-shaper",
+      "consumeDiagram": false
+    },
+    "showInCreatedBy": false,
+    "output": {
+      "type": "block",
+      "code": "iiex:forming-shaper-n",
+      "quantity": 1
+    },
+    "ingredients": {
+      "F": {
+        "type": "item",
+        "code": "iiex:cast-shaper-frame",
+        "quantity": 1
+      },
+      "W": {
+        "type": "item",
+        "code": "iiex:shaper-ways",
+        "quantity": 1
+      },
+      "S": {
+        "type": "item",
+        "code": "iiex:cast-shaper-standard",
+        "quantity": 1
+      },
+      "T": {
+        "type": "item",
+        "code": "iiex:bolt",
+        "quantity": 3
+      }
+    }
+  }
+]

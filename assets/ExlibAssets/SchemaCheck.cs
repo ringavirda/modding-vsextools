@@ -75,7 +75,7 @@ public sealed class SchemaCheck {
     var findings = new List<SchemaFinding>();
     foreach (
       var detail in (result.Details ?? []).Where(d =>
-        d.Errors is { Count: > 0 }
+        d.Errors is { Count: > 0 } && !InCondition(d)
       )
     ) {
       string pointer = detail.InstanceLocation.ToString();
@@ -90,5 +90,14 @@ public sealed class SchemaCheck {
         );
     }
     return findings;
+  }
+
+  // An if keyword's subschema fails whenever its branch is not taken, which is no error of the document.
+  private static bool InCondition(EvaluationResults detail) {
+    string[] path = detail.EvaluationPath.ToString().Split('/');
+    for (int i = 1; i < path.Length; i++)
+      if (path[i] == "if" && path[i - 1] != "properties")
+        return true;
+    return false;
   }
 }

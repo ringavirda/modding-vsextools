@@ -1,0 +1,90 @@
+{
+  "code": "burden",
+  "class": "iiex.ItemBurden",
+  "maxstacksize": 128,
+  "storageFlags": 257,
+  "materialDensity": 300,
+  "shape": {
+    "base": "game:item/resource/crushed/normal"
+  },
+  "textures": {
+    "quartz": {
+      "base": "game:block/coal/orecoalmix"
+    }
+  },
+  "heldTpIdleAnimation": "holdbothhands",
+  "heldRightReadyAnimation": "holdbothhands",
+  "creativeinventory": {
+    "general": [
+      "*"
+    ],
+    "items": [
+      "*"
+    ],
+    "iiex": [
+      "*"
+    ]
+  },
+  "guiTransform": {
+    "translation": {
+      "x": 3,
+      "y": 1,
+      "z": -25
+    },
+    "rotation": {
+      "x": 149,
+      "y": 12,
+      "z": 0
+    },
+    "origin": {
+      "x": 0.4,
+      "y": -0.1,
+      "z": 0.8
+    },
+    "scale": 2.54
+  },
+  "tpHandTransform": {
+    "translation": {
+      "x": -1.67,
+      "y": -1.1,
+      "z": -0.7
+    },
+    "rotation": {
+      "x": 19,
+      "y": 26,
+      "z": -83
+    },
+    "scale": 0.48
+  },
+  "groundTransform": {
+    "translation": {
+      "x": 0,
+      "y": 0.46,
+      "z": 0
+    },
+    "rotation": {
+      "x": 0.1,
+      "y": 8,
+      "z": 0
+    },
+    "scale": 4.5
+  },
+  "behaviors": [
+    {
+      "name": "GroundStorable",
+      "properties": {
+        "layout": "SingleCenter",
+        "placeRemoveSound": "game:sounds/player/build",
+        "upSolid": false,
+        "collisionBox": {
+          "x1": 0,
+          "y1": 0,
+          "z1": 0,
+          "x2": 1.0,
+          "y2": 0.19375,
+          "z2": 1.0
+        }
+      }
+    }
+  ]
+}

@@ -70,6 +70,29 @@ public class SchemaCheckTests {
     Assert.Empty(check.Check(PositionedJson.Parse("[\"a\"]")));
   }
 
+  // Mutation: the subschema of an if keyword is reported when it fails.
+  [Fact]
+  public void AnIfConditionThatFailsIsNoFinding() {
+    var check = SchemaCheck.FromText(
+      """
+      {
+        "$id": "https://test/if.json",
+        "properties": { "if": { "type": "integer" } },
+        "if": { "required": ["a"] },
+        "then": { "properties": { "a": { "type": "string" } } },
+        "else": { "required": ["b"] }
+      }
+      """
+    );
+    var findings = check.Check(PositionedJson.Parse("""{ "if": "x", "c": 1 }"""));
+    Assert.Equal(
+      ["/if", ""],
+      findings.Select(f => f.Pointer).OrderByDescending(p => p).ToArray()
+    );
+    var taken = check.Check(PositionedJson.Parse("""{ "a": 1 }"""));
+    Assert.Equal("/a", Assert.Single(taken).Pointer);
+  }
+
   // Mutation: the aggregate keywords are reported as well.
   [Fact]
   public void OnlyTheFailingLeafIsReported() {

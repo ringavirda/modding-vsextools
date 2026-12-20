@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "kind": "item",
+  "code": "kilncharge",
+  "shape": null,
+  "textures": {
+    "quartz": "iiex:item/resource/kilncharge"
+  },
+  "archetype": "iiex:looseheap"
+}
