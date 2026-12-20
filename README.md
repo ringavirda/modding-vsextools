@@ -188,7 +188,10 @@ dedicated-server archive, which needs no licence). A series' test projects build
 what is already built and fails a lane whose test assembly is missing. In a lane worktree (a checkout under a `sessions/.worktrees` folder) `test` exits 2
 before building when it has neither `-Filter` nor `-Affected`, when a `-Filter` term is only the `IronIndustryExpanded` namespace,
 or when the `-Filter` names a class of the heavy list (`heavy-tests.txt` at the repository root, or the file `$EXMOD_HEAVY_TESTS` names); `EXMOD_HEAVY=1` lifts all three, and a run with
-`EXMOD_RUN_TRIGGER=landing:...` is never refused. The scripts are PowerShell 7; `exmod.sh`
+`EXMOD_RUN_TRIGGER=landing:...` is never refused. Under `EXMOD_HEAVY=1` a `-Filter` or `-Affected` run splits each assembly's selected
+test methods into up to four test hosts at once (`-Shards <n>`, cut to the memory shares the budget holds; 1 runs one
+host), balanced by the per-test seconds recorded under `~/.cache/exmod/test-times`, and merges their counts, failures
+and times into one result. The scripts are PowerShell 7; `exmod.sh`
 installs `pwsh` when the machine has none, into the workspace root's `.dotnet/tools` when an
 `exmod.workspace.json` is above the checkout, else into the checkout's own.
 

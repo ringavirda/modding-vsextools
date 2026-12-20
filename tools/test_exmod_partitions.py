@@ -825,7 +825,7 @@ def run_records(args="", env_extra=None, manifest=MANIFEST, body=""):
 @unittest.skipIf(sys.platform == "win32", "the dotnet stub is a shell script")
 class RunRecordTests(unittest.TestCase):
     KEYS = ["run", "trigger", "root", "commit", "dirty", "label", "part", "filter", "filtered", "exit", "seconds",
-            "time", "tests", "passed", "failed", "skipped", "failures", "classes", "times"]
+            "time", "tests", "passed", "failed", "skipped", "failures", "classes", "times", "shard"]
 
     def test_a_partitioned_host_writes_one_row_with_every_key(self):
         # Fails when a key is dropped or renamed, when part is left out of a partition's row, or when the counts
@@ -899,7 +899,7 @@ class RunRecordTests(unittest.TestCase):
         self.assertEqual(50, len(rows[0]["failures"]))
         self.assertEqual(("Mod.Tests.Many.T0", "Mod.Tests.Many.T49"), (rows[0]["failures"][0], rows[0]["failures"][-1]))
         self.assertIs(True, rows[0]["truncated"])
-        self.assertEqual(["failures", "truncated", "classes", "times"], list(rows[0])[-4:])
+        self.assertEqual(["failures", "truncated", "classes", "times", "shard"], list(rows[0])[-5:])
         _, rows = run_records(args="'-Filter', 'FullyQualifiedName~.Other.'", env_extra={"TEST_FAIL_MANY": "50"})
         self.assertEqual(50, len(rows[0]["failures"]))
         self.assertNotIn("truncated", rows[0])
