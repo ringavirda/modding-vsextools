@@ -20,7 +20,9 @@ public sealed class DefException : FormatException {
     : base(
       string.Join(
         "\n",
-        findings.Select(f => $"{file}:{f.Line}:{f.Column}: {f.Pointer}: {f.Message}")
+        findings.Select(f =>
+          $"{file}:{f.Line}:{f.Column}: {f.Pointer}: {f.Message}"
+        )
       )
     ) {
     File = file;

@@ -79,7 +79,10 @@ public sealed class BlockItemCatalogue {
   /// unresolvable axis rather than expanding only the inline half.
   /// </summary>
   public static List<Variant>? TryExpand(JObject type, string code) {
-    List<(string Code, Dictionary<string, string> States)> combos = [(code, [])];
+    List<(string Code, Dictionary<string, string> States)> combos =
+    [
+      (code, []),
+    ];
     if (type["variantgroups"] is JArray groups)
       foreach (JToken groupToken in groups) {
         if (groupToken is not JObject group)
@@ -90,10 +93,15 @@ public sealed class BlockItemCatalogue {
           return null;
         string? axisCode = (string?)group["code"];
         string[] values = [.. states.Select(s => (string?)s).OfType<string>()];
-        combos = [
+        combos =
+        [
           .. combos.SelectMany(c =>
-            values.Select(v => {
-              var next = new Dictionary<string, string>(c.States, StringComparer.Ordinal);
+            values.Select(v =>
+            {
+              var next = new Dictionary<string, string>(
+                c.States,
+                StringComparer.Ordinal
+              );
               if (axisCode != null)
                 next[axisCode] = v;
               return ($"{c.Code}-{v}", next);
@@ -102,19 +110,27 @@ public sealed class BlockItemCatalogue {
         ];
       }
 
-    List<string> skip = [
-      .. ((JArray?)type["skipVariants"])?.Select(v => (string?)v).OfType<string>() ?? [],
+    List<string> skip =
+    [
+      .. ((JArray?)type["skipVariants"])
+        ?.Select(v => (string?)v)
+        .OfType<string>()
+        ?? [],
     ];
     List<string>? allow = ((JArray?)type["allowedVariants"])
       ?.Select(v => (string?)v)
       .OfType<string>()
       .ToList();
 
-    return [
+    return
+    [
       .. combos
         .Where(c =>
           !skip.Any(s => WildcardMatch(s, c.Code))
-          && (allow is not { Count: > 0 } || allow.Any(a => WildcardMatch(a, c.Code)))
+          && (
+            allow is not { Count: > 0 }
+            || allow.Any(a => WildcardMatch(a, c.Code))
+          )
         )
         .Select(c => new Variant(c.Code, c.States)),
     ];
@@ -124,10 +140,16 @@ public sealed class BlockItemCatalogue {
   /// <c>*</c> wildcard, as vanilla's own itemtypes do) against a concrete expanded code, the same
   /// rule <c>RegistryObjectTypeLoader</c> applies.</summary>
   private static bool WildcardMatch(string pattern, string code) =>
-    WildcardUtil.Match(new AssetLocation("game", pattern), new AssetLocation("game", code));
+    WildcardUtil.Match(
+      new AssetLocation("game", pattern),
+      new AssetLocation("game", code)
+    );
 }
 
 /// <summary>One concrete <c>code-state-state</c> a definition's own <c>variantgroups</c> expand
 /// to, and the axis code -> chosen state map that produced it - a caller substituting a
 /// <c>shapeByType</c> entry's own <c>{group}</c> tokens needs the map, not just the code.</summary>
-public sealed record Variant(string Code, IReadOnlyDictionary<string, string> States);
+public sealed record Variant(
+  string Code,
+  IReadOnlyDictionary<string, string> States
+);

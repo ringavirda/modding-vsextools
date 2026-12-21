@@ -96,7 +96,9 @@ public class SchemaCheckTests {
       }
       """
     );
-    var findings = check.Check(PositionedJson.Parse("""{ "if": "x", "c": 1 }"""));
+    var findings = check.Check(
+      PositionedJson.Parse("""{ "if": "x", "c": 1 }""")
+    );
     Assert.Equal(
       ["/if", ""],
       findings.Select(f => f.Pointer).OrderByDescending(p => p).ToArray()

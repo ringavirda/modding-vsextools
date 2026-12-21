@@ -12,7 +12,10 @@ public sealed record DefGeneratorContext(string Domain);
 /// ingredient it stands for.</summary>
 /// <exception cref="ArgumentException">The argument is not what the generator takes; the
 /// message says what it takes.</exception>
-public delegate JToken DefGenerator(DefGeneratorContext context, JToken argument);
+public delegate JToken DefGenerator(
+  DefGeneratorContext context,
+  JToken argument
+);
 
 /// <summary>The generators a compact definition can call by key, as <c>{ "rod": 2 }</c> in a
 /// stage's bill.</summary>
@@ -33,9 +36,12 @@ public sealed class DefGenerators {
       "bolt",
       (c, a) => {
         int drawn =
-          a is JObject { Count: 1 } o && o["drawn"] is { Type: JTokenType.Integer } d
+          a is JObject { Count: 1 } o
+          && o["drawn"] is { Type: JTokenType.Integer } d
             ? d.Value<int>()
-            : throw new ArgumentException("bolt takes { \"drawn\": <integer> }");
+            : throw new ArgumentException(
+              "bolt takes { \"drawn\": <integer> }"
+            );
         return Payment(
           $"{c.Domain}:bolt",
           (drawn + 7) / 8,

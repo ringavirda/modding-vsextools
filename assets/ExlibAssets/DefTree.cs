@@ -82,7 +82,9 @@ public sealed class DefTree {
       if (!File.Exists(file))
         drift.Add(new(def.RelativePath, "is missing"));
       else if (!Stands(file, def))
-        drift.Add(new(def.RelativePath, "differs from its definition's expansion"));
+        drift.Add(
+          new(def.RelativePath, "differs from its definition's expansion")
+        );
     }
     var expected = _expanded.Select(d => d.RelativePath).ToHashSet();
     foreach (

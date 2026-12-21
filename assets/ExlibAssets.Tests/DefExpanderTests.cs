@@ -113,12 +113,18 @@ public class DefExpanderTests {
 
   [Theory]
   [InlineData("""{ "schema": 1, "kind": "item" }""")]
-  [InlineData("""{ "schema": 1, "kind": "recipe", "code": "a", "recipes": [{}] }""")]
-  [InlineData("""{ "schema": 1, "kind": "item", "code": "a", "rows": { "x": 1 } }""")]
+  [InlineData(
+    """{ "schema": 1, "kind": "recipe", "code": "a", "recipes": [{}] }"""
+  )]
+  [InlineData(
+    """{ "schema": 1, "kind": "item", "code": "a", "rows": { "x": 1 } }"""
+  )]
   [InlineData("""{ "schema": 1, "kind": "recipe" }""")]
   [InlineData("""{ "schema": 2, "kind": "item", "code": "a" }""")]
   public void ADefinitionOffItsSchemaIsRefused(string text) {
-    Assert.Throws<DefException>(() => Expander().Expand("f.json", "f.json", text));
+    Assert.Throws<DefException>(() =>
+      Expander().Expand("f.json", "f.json", text)
+    );
   }
 
   // Mutation: an unknown generator key falls through as no payment.
@@ -141,8 +147,16 @@ public class DefExpanderTests {
   }
 
   [Theory]
-  [InlineData("""{ "rod": 0 }""", "/stages/0/bill/0/rod", "rod takes a quantity")]
-  [InlineData("""{ "plate": "2" }""", "/stages/0/bill/0/plate", "plate takes a quantity")]
+  [InlineData(
+    """{ "rod": 0 }""",
+    "/stages/0/bill/0/rod",
+    "rod takes a quantity"
+  )]
+  [InlineData(
+    """{ "plate": "2" }""",
+    "/stages/0/bill/0/plate",
+    "plate takes a quantity"
+  )]
   [InlineData("""{ "bolt": 4 }""", "/stages/0/bill/0/bolt", "bolt takes")]
   public void AGeneratorRefusesAnArgumentItDoesNotTake(
     string entry,
@@ -174,7 +188,8 @@ public class DefExpanderTests {
     var generators = DefGenerators.Standard();
     generators.Add(
       "pair",
-      (c, a) => new Newtonsoft.Json.Linq.JObject { ["code"] = c.Domain + ":" + a }
+      (c, a) =>
+        new Newtonsoft.Json.Linq.JObject { ["code"] = c.Domain + ":" + a }
     );
     string text = new DefExpander("siex", Schema, generators)
       .Expand(
@@ -230,7 +245,10 @@ public class DefExpanderTests {
           """{ "schema": 1, "kind": "block", "code": "g", "archetype": "iiex:looseheap" }"""
         )
     );
-    Assert.Contains("of kind item, not block", Assert.Single(e.Findings).Message);
+    Assert.Contains(
+      "of kind item, not block",
+      Assert.Single(e.Findings).Message
+    );
   }
 
   [Fact]
@@ -270,7 +288,10 @@ public class DefExpanderTests {
       "{\n  \"code\": \"i\",\n  \"maxstacksize\": 64,\n  \"shape\": {\n    \"base\": \"game:item/resource/crushed/normal\"\n  },\n  \"materialDensity\": 500,",
       text
     );
-    Assert.Contains("\"creativeinventory\": {\n    \"iiex\": [\n      \"a\"\n    ]\n  }", text);
+    Assert.Contains(
+      "\"creativeinventory\": {\n    \"iiex\": [\n      \"a\"\n    ]\n  }",
+      text
+    );
     Assert.DoesNotContain("general", text);
   }
 
@@ -278,7 +299,8 @@ public class DefExpanderTests {
   public void AnArchetypeFileIsNotExpandedAndOneWithoutRowsIsNotAnArchetype() {
     string file = Path.Combine(Defs, "archetypes", "looseheap.json");
     var expandedAsDef = Assert.Throws<DefException>(() =>
-      Expander().Expand(file, "archetypes/looseheap.json", File.ReadAllText(file))
+      Expander()
+        .Expand(file, "archetypes/looseheap.json", File.ReadAllText(file))
     );
     Assert.Equal("/rows", Assert.Single(expandedAsDef.Findings).Pointer);
     var noRows = Assert.Throws<DefException>(() =>
@@ -431,7 +453,11 @@ public class DefExpanderTests {
     Assert.Contains(
       "\"shape\": {\n    \"base\": \"a\"\n  }",
       Expander()
-        .Expand("n.json", "n.json", """{ "schema": 1, "kind": "block", "code": "n", "shape": "a" }""")
+        .Expand(
+          "n.json",
+          "n.json",
+          """{ "schema": 1, "kind": "block", "code": "n", "shape": "a" }"""
+        )
         .Text
     );
   }

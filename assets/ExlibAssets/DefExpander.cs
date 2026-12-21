@@ -130,8 +130,9 @@ public sealed class DefExpander {
     string pointer,
     string message
   ) {
-    var (line, column) =
-      doc.Find(pointer) is { } at ? doc.LineColumn(at.Start) : (0, 0);
+    var (line, column) = doc.Find(pointer) is { } at
+      ? doc.LineColumn(at.Start)
+      : (0, 0);
     return new DefException(
       file,
       [new SchemaFinding(pointer, message, line, column)]
@@ -225,7 +226,9 @@ public sealed class DefExpander {
     foreach (var member in source.Properties()) {
       if (member.Name == "archetype") {
         merged["archetype"] = member.Value;
-        foreach (var row in rows!.Properties().Where(r => !source.ContainsKey(r.Name)))
+        foreach (
+          var row in rows!.Properties().Where(r => !source.ContainsKey(r.Name))
+        )
           merged[row.Name] = row.Value.DeepClone();
       } else if (member.Value.Type == JTokenType.Null) {
         merged[member.Name] =
@@ -247,14 +250,17 @@ public sealed class DefExpander {
 
   private static JArray Variants(JObject variants) =>
     [
-      .. variants.Properties().Select(g =>
-        g.Value is JArray states
-          ? new JObject { ["code"] = g.Name, ["states"] = states.DeepClone() }
-          : new JObject {
-            ["code"] = g.Name,
-            ["loadFromProperties"] = g.Value.DeepClone(),
-          }
-      ),
+      .. variants
+        .Properties()
+        .Select(g =>
+          g.Value is JArray states
+            ? new JObject { ["code"] = g.Name, ["states"] = states.DeepClone() }
+            : new JObject
+            {
+              ["code"] = g.Name,
+              ["loadFromProperties"] = g.Value.DeepClone(),
+            }
+        ),
     ];
 
   private static JToken Shape(
@@ -297,14 +303,14 @@ public sealed class DefExpander {
 
   private static JObject Textures(JObject textures) =>
     new(
-      textures.Properties().Select(t =>
-        new JProperty(
+      textures
+        .Properties()
+        .Select(t => new JProperty(
           t.Name,
           t.Value is JValue
             ? new JObject { ["base"] = t.Value }
             : t.Value.DeepClone()
-        )
-      )
+        ))
     );
 
   private JObject Tab(JToken value) {
@@ -314,12 +320,12 @@ public sealed class DefExpander {
         [_domain] = new JArray(value),
       };
     return new JObject(
-      ((JObject)value).Properties().Select(t =>
-        new JProperty(
+      ((JObject)value)
+        .Properties()
+        .Select(t => new JProperty(
           t.Name,
           t.Value is JArray ? t.Value.DeepClone() : new JArray(t.Value)
-        )
-      )
+        ))
     );
   }
 
@@ -342,7 +348,8 @@ public sealed class DefExpander {
             var bill = (JArray)member.Value;
             stage["requireStacks"] = new JArray(
               bill.Select(
-                (b, n) => Payment(file, doc, $"/stages/{i}/bill/{n}", (JObject)b)
+                (b, n) =>
+                  Payment(file, doc, $"/stages/{i}/bill/{n}", (JObject)b)
               )
             );
             break;
@@ -385,22 +392,20 @@ public sealed class DefExpander {
   }
 
   private JObject Ingredient(JToken value, bool named) {
-    var entry =
-      value is JObject o ? o : new JObject { ["code"] = value };
+    var entry = value is JObject o ? o : new JObject { ["code"] = value };
     var output = new JObject {
       ["type"] = entry["type"] ?? "item",
       ["code"] = entry["code"],
       ["quantity"] = entry["quantity"] ?? 1,
     };
     if (named && entry["name"] is { } name)
-      output["name"] =
-        ((string)name!).Contains(':')
-          ? name
-          : $"{_domain}:rcc-ingredient-{name}";
+      output["name"] = ((string)name!).Contains(':')
+        ? name
+        : $"{_domain}:rcc-ingredient-{name}";
     foreach (
-      var p in entry.Properties().Where(p =>
-        p.Name is not ("type" or "code" or "quantity" or "name")
-      )
+      var p in entry
+        .Properties()
+        .Where(p => p.Name is not ("type" or "code" or "quantity" or "name"))
     )
       output[p.Name] = p.Value.DeepClone();
     return output;
@@ -414,9 +419,9 @@ public sealed class DefExpander {
         output[member.Name] = member.Name switch {
           "output" => Ingredient(member.Value, false),
           "ingredients" => new JObject(
-            ((JObject)member.Value).Properties().Select(p =>
-              new JProperty(p.Name, Ingredient(p.Value, false))
-            )
+            ((JObject)member.Value)
+              .Properties()
+              .Select(p => new JProperty(p.Name, Ingredient(p.Value, false)))
           ),
           _ => member.Value.DeepClone(),
         };
@@ -452,9 +457,7 @@ public sealed class DefExpander {
         out long whole
       )
         ? new JValue(whole)
-        : new JValue(
-          double.Parse(value.Text!, CultureInfo.InvariantCulture)
-        ),
+        : new JValue(double.Parse(value.Text!, CultureInfo.InvariantCulture)),
       _ => JValue.CreateNull(),
     };
 }
