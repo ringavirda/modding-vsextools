@@ -17,6 +17,18 @@ public class SchemaCheckTests {
     }
     """;
 
+  // Mutation: FromText builds into the process-wide registry.
+  [Fact]
+  public void TheSameIdCompilesTwice() {
+    const string identified = """
+      { "$id": "https://example.org/twice.json", "type": "object" }
+      """;
+    foreach (int _ in new[] { 1, 2 })
+      Assert.Single(
+        SchemaCheck.FromText(identified).Check(PositionedJson.Parse("[]"))
+      );
+  }
+
   // Mutation: Check reports the document valid whatever the schema says.
   [Fact]
   public void ReportsEachBreakWithItsPointerAndPosition() {

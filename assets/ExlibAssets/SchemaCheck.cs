@@ -43,7 +43,8 @@ public sealed class SchemaCheck {
   }
 
   /// <summary>Compiles <paramref name="schemaText"/>. A schema without <c>$schema</c> is read as
-  /// draft 2020-12.</summary>
+  /// draft 2020-12. Nothing is registered for the process, so one <c>$id</c> compiles any number
+  /// of times.</summary>
   /// <exception cref="FormatException">The text is not JSON, or names another draft.</exception>
   public static SchemaCheck FromText(string schemaText) {
     var doc = PositionedJson.Parse(schemaText);
@@ -56,7 +57,10 @@ public sealed class SchemaCheck {
     return new SchemaCheck(
       JsonSchema.FromText(
         doc.ToJsonNode()!.ToJsonString(),
-        new BuildOptions { Dialect = Dialect.Draft202012 }
+        new BuildOptions {
+          Dialect = Dialect.Draft202012,
+          SchemaRegistry = new SchemaRegistry(),
+        }
       )
     );
   }
