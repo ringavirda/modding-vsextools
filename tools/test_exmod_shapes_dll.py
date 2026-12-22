@@ -24,7 +24,7 @@ FORMAT_HEAD = r"""
 $seen = Join-Path $env:TEST_TMP 'seen.txt'
 function Get-ExmodSourceRoots { @($RepoRoot) }
 function Resolve-CSharpier { { param([string]$Verb) $args | Add-Content -LiteralPath $seen; Add-Content -LiteralPath $seen -Value '--'; $global:LASTEXITCODE = 0 }.GetNewClosure() }
-function dotnet { $global:LASTEXITCODE = 0 }
+function dotnet { "A.csproj is using configuration from '/r/.editorconfig'."; 'Formatted 1 of 1 files.'; $global:LASTEXITCODE = 0 }
 """
 
 
