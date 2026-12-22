@@ -15,7 +15,38 @@ public class DefExpanderTests {
 
   private static string Defs => Path.Combine(Fixtures, "defs");
 
-  // The schema's $id registers it once for the process.
+  // exlib's build/schemas/def.1.json: under ExlibRoot, else under exlib in the nearest ancestor of
+  // the test binary that holds it, else null.
+  private static string? ExlibSchema() {
+    string relative = Path.Combine("build", "schemas", "def.1.json");
+    string? root = Environment.GetEnvironmentVariable("ExlibRoot");
+    if (!string.IsNullOrEmpty(root)) {
+      string named = Path.Combine(root, relative);
+      return File.Exists(named) ? named : null;
+    }
+    for (
+      var d = new DirectoryInfo(AppContext.BaseDirectory);
+      d != null;
+      d = d.Parent
+    ) {
+      string candidate = Path.Combine(d.FullName, "exlib", relative);
+      if (File.Exists(candidate))
+        return candidate;
+    }
+    return null;
+  }
+
+  // Mutation: the fixture copy differs from exlib's file by one byte.
+  [SkippableFact]
+  public void TheFixtureSchemaIsExlibsByteForByte() {
+    string? file = ExlibSchema();
+    Skip.If(file == null, "no exlib checkout with build/schemas/def.1.json");
+    Assert.Equal(
+      File.ReadAllBytes(file!),
+      File.ReadAllBytes(Path.Combine(Fixtures, "schemas", "def.1.json"))
+    );
+  }
+
   private static readonly SchemaCheck Schema = SchemaCheck.FromText(
     File.ReadAllText(Path.Combine(Fixtures, "schemas", "def.1.json"))
   );
