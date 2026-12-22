@@ -539,12 +539,17 @@ function Resolve-DotnetHost([string[]]$Versions, [switch]$NoProvision) {
   return (Join-Path (Get-ExmodDotnetDir) "dotnet$ExeSuffix")
 }
 
-# The install the series' override variable names (VINTAGE_STORY for 1.22, VINTAGE_STORY_121,
-# VINTAGE_STORY_120), the one the builds take before any lookup; $null when it is unset or empty.
-# The folder may not exist.
+# The name of the series' override variable: VINTAGE_STORY for 1.22, VINTAGE_STORY_121 for 1.21, VINTAGE_STORY_120
+# for 1.20.
+function Get-GameInstallVariable([string]$Slug) {
+  if ($Slug -eq '1.22') { return 'VINTAGE_STORY' }
+  return "VINTAGE_STORY_$($Slug.Replace('.', ''))"
+}
+
+# The install the series' override variable (Get-GameInstallVariable) names, the one the builds take before any
+# lookup; $null when it is unset or empty. The folder may not exist.
 function Get-GameInstallOverride([string]$Slug) {
-  $name = if ($Slug -eq '1.22') { 'VINTAGE_STORY' } else { "VINTAGE_STORY_$($Slug.Replace('.', ''))" }
-  $value = [Environment]::GetEnvironmentVariable($name)
+  $value = [Environment]::GetEnvironmentVariable((Get-GameInstallVariable $Slug))
   if ($value) { return $value }
   return $null
 }

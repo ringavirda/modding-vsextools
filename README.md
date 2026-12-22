@@ -188,7 +188,16 @@ dedicated-server archive, which needs no licence). A series' test projects build
 what is already built and fails a lane whose test assembly is missing. In a lane worktree (a checkout under a `sessions/.worktrees` folder) `test` exits 2
 before building when it has neither `-Filter` nor `-Affected`, when a `-Filter` term is only the `IronIndustryExpanded` namespace,
 or when the `-Filter` names a class of the heavy list (`heavy-tests.txt` at the repository root, or the file `$EXMOD_HEAVY_TESTS` names); `EXMOD_HEAVY=1` lifts all three, and a run with
-`EXMOD_RUN_TRIGGER=landing:...` is never refused. The scripts are PowerShell 7; `exmod.sh`
+`EXMOD_RUN_TRIGGER=landing:...` is never refused. Under `EXMOD_HEAVY=1` a `-Filter` or `-Affected` run splits each assembly's selected
+test methods into up to four test hosts at once (`-Shards <n>`, cut to the memory shares the budget holds; 1 runs one
+host), balanced by the per-test seconds recorded under `~/.cache/exmod/test-times`, and merges their counts, failures
+and times into one result. Shards may run on other machines over ssh: the lines of the file
+`~/.config/exmod/hosts` (or `$EXMOD_TEST_HOSTS`, `;` between lines, `none` for no host) are
+`<name> <ssh target> <memory GiB> <threads> [wsl=<distro>] [dotnet=<path>] [timeout=<minutes>]`; the run syncs the
+checkout, the built test output, the exlib source, the docs and the dedicated-server install of the series to the host
+by content (rsync), starts each shard there as `dotnet vstest` under the server install's assets, and copies its
+results back, so it merges like a local shard (`... (on <name>)`). A host that cannot be reached fails its shards by
+name; a link that stops ends the test process there. The scripts are PowerShell 7; `exmod.sh`
 installs `pwsh` when the machine has none, into the workspace root's `.dotnet/tools` when an
 `exmod.workspace.json` is above the checkout, else into the checkout's own.
 
