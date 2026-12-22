@@ -39,12 +39,22 @@ function Invoke-Pack([string[]]$Argv) {
   $configuration = Get-Opt $Argv '-Configuration' 'Release'
   $all = Get-Flag $Argv '-All'
 
-  Write-Step "Mod zips ($configuration)"
-  Invoke-CakeTarget '' $configuration
+  $shipped = @(if ($configuration -eq 'Release') { Get-ShippedCodeFiles })
+  if ($shipped) { Assert-PackedVersionsListed $shipped }
 
-  if ($all) {
-    Invoke-Bundle $Argv
-    Invoke-Nuget $Argv
+  Invoke-WithBuildLock {
+    Write-Step "Mod zips ($configuration)"
+    Invoke-CakeTarget '' $configuration
+
+    if ($all) {
+      Invoke-Bundle $Argv
+      Invoke-Nuget $Argv
+    }
+  }
+
+  if ($shipped) {
+    Write-Step 'Shipped codes'
+    Add-PackToShippedCodes @(Get-PackedModZips) $CurrentGameVersion
   }
 
   $releases = Join-Path $RepoRoot 'dist/Releases'
@@ -68,6 +78,10 @@ mod icon, a modinfo whose game dependency is rewritten to that version, and LICE
 Assets are taken from the publish output rather than from the source tree, because each game
 version filters its own (a legacy-only patch whose codes do not resolve on a newer version is
 removed there and nowhere else).
+
+A Release pack of a repository whose exmod.json names `shippedCodes` adds the packed versions' codes to
+that list (see `exmod codes`), and is refused while a version the last pack left in dist/Releases is not
+in it.
 
   -All   also build the developer bundle and the NuGet packages, which is what a release needs
 '@

@@ -84,6 +84,7 @@ run
 | `smoke` | boot a server, verify it, stop it |
 | `scenario` | boot a server, run live scenarios on it, stop it |
 | `worlds` | boot a server on a copy of each saved world under `EXMOD_WORLDS` and check that nothing is lost |
+| `codes` | add the codes and block entity names of a packed version to the list `exmod.json` `shippedCodes` names; a Release `pack` does it |
 | `stage` | copy built mods into a Mods folder |
 | `logs` | tail a client or server log |
 

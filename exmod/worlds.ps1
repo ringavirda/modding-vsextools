@@ -109,6 +109,19 @@ function Get-WorldProblems([string[]]$LogLines, $Report, $Record, [hashtable]$Lo
   return $problems
 }
 
+# Waits for a started server to run, sends it `/exmod probe <Name>`, waits for the probe's done or failed
+# line and stops it.
+function Invoke-ProbeCommand($Server, [string]$Name, $ServerGb) {
+  Wait-ScratchServer $Server $WorldsBootSeconds
+  $Server.Proc.StandardInput.WriteLine("/exmod probe $Name")
+  $deadline = [DateTime]::UtcNow.AddSeconds($WorldsCountSeconds)
+  while ([DateTime]::UtcNow -lt $deadline -and -not $Server.Proc.HasExited) {
+    if (Select-String -Path $Server.Log -Pattern "\[probe\] $Name (done|failed)" -Quiet) { break }
+    Start-Sleep -Seconds 1
+  }
+  Stop-ScratchServer $Server $ServerGb
+}
+
 # Boots a server on a copy of one world with the mods, has the live mod count it and stops it. Returns the
 # server log's lines and the report, $null when none was written; both are also copied to $KeepDir.
 function Invoke-WorldCount($Save, [System.IO.FileInfo[]]$Zips, [string[]]$ModDirs, [string]$ServerDir, [string]$KeepDir, [bool]$KeepData) {
@@ -125,14 +138,7 @@ function Invoke-WorldCount($Save, [System.IO.FileInfo[]]$Zips, [string[]]$ModDir
     $memory = Lock-ExmodMemory -Gb $serverGb -Label 'worlds'
     $reservation = Lock-ServerPorts (Get-SmokePorts) 1
     Start-ScratchServer $server $ServerDir $reservation.Ports[0] $true
-    Wait-ScratchServer $server $WorldsBootSeconds
-    $server.Proc.StandardInput.WriteLine('/exmod probe counts')
-    $deadline = [DateTime]::UtcNow.AddSeconds($WorldsCountSeconds)
-    while ([DateTime]::UtcNow -lt $deadline -and -not $server.Proc.HasExited) {
-      if (Select-String -Path $server.Log -Pattern '\[probe\] counts (done|failed)' -Quiet) { break }
-      Start-Sleep -Seconds 1
-    }
-    Stop-ScratchServer $server $serverGb
+    Invoke-ProbeCommand $server 'counts' $serverGb
 
     $path = Join-Path $server.Data 'probe/worldcounts.json'
     $lines = @(Get-Content -LiteralPath $server.Log)
