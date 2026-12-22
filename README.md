@@ -83,6 +83,7 @@ run
 | `server` | build, stage and run a dedicated server |
 | `smoke` | boot a server, verify it, stop it |
 | `scenario` | boot a server, run live scenarios on it, stop it |
+| `worlds` | boot a server on a copy of each saved world under `EXMOD_WORLDS` and check that nothing is lost |
 | `stage` | copy built mods into a Mods folder |
 | `logs` | tail a client or server log |
 
