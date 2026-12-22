@@ -2378,7 +2378,7 @@ function Invoke-Test([string[]]$Argv) {
             }
           }
           $ok = ($LASTEXITCODE -eq 0)
-          $line = ($out | Select-String -Pattern 'Passed!|Failed!|error' | Select-Object -Last 1)
+          $line = ($out | Select-String -Pattern 'Passed!|Failed!|Skipped!|error' | Select-Object -Last 1)
 
           # The exit code is not enough. An assembly that fails to load during discovery exits 0 with no
           # summary line, so the run would read as a blank PASS while every test in the suite had vanished.

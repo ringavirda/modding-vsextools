@@ -81,6 +81,9 @@ many = int(os.environ.get("TEST_FAIL_MANY", "0"))
 if many:
     hit = ["Mod.Tests.Many.T%%d" %% i for i in range(many)]
     os.environ["TEST_FAIL"] = ""
+if os.environ.get("TEST_ALL_SKIPPED"):
+    print("Skipped! - Failed: 0, Passed: 0, Skipped: %%d, Total: %%d" %% (len(hit), len(hit)))
+    sys.exit(0)
 bad = [n for n in hit if n == os.environ.get("TEST_FAIL")] if not many else hit
 if oom and hit:
     bad = hit[:1]
@@ -342,6 +345,13 @@ class PartitionTests(unittest.TestCase):
     @staticmethod
     def ran_filters():
         return sorted(a[a.index("--filter") + 1] for a in RUNS)
+
+    # Mutation: the summary pattern of the host's output leaves out Skipped!.
+    def test_a_run_whose_matched_tests_are_all_skipped_prints_the_skipped_summary(self):
+        out, _, _, _ = run_pwsh("", args="'-Filter', 'FullyQualifiedName~.Other.'",
+                                env_extra={"TEST_ALL_SKIPPED": "1"})
+        self.assertNotIn("Trim", out)
+        self.assertRegex(out, r"PASS\s+1\.22/A\.Tests\s+Skipped! - Failed: 0, Passed: 0, Skipped: 3, Total: 3")
 
     def test_parts_names_run_only_that_part_and_leave_the_census_alone(self):
         # Fails when -Parts is ignored (all three parts run) or when a -Parts run writes the census.
