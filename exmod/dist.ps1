@@ -346,6 +346,9 @@ function Invoke-Release([string[]]$Argv) {
     }
 
     Write-Host "Ready to tag $tag." -ForegroundColor Green
+    if (-not $toolsRelease) {
+      Write-Host 'Before a build is handed out: exmod pack (the code guard), then exmod worlds -Pack <folder of its zips> (the world check).'
+    }
     Write-Host 'Nothing here writes git. To release, run these yourself:'
     Write-Host ''
     Write-Host "  git tag -a $tag -m `"$version`""

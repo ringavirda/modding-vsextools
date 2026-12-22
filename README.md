@@ -97,6 +97,8 @@ package
 | `nuget` | the NuGet packages |
 | `release` | check that a version is ready to tag |
 
+Before a build is handed out: `exmod pack` (the code guard), then `exmod worlds -Pack <folder of its zips>` (the world check).
+
 machine
 
 | command | what it does |
