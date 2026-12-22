@@ -48,6 +48,8 @@
 
 ### Fixed
 
+- `exmod format` and `exmod new` stop with an error when `dotnet format` fails, reads no `.editorconfig`, formats no file or changes nothing while a lone `{` line stands, instead of passing over unformatted files.
+- A filtered `exmod test` run whose matched tests are all skipped prints the host's `Skipped!` summary instead of stopping with `does not contain a method named 'Trim'`.
 - `exmod shapes`, `render` and the other shape-tool commands no longer fail with "Unrecognized command" on the first run after the tool went stale: the rebuild's output went onto the pipeline with the dll path.
 - `exmod format` hands CSharpier the C# files only, so a repository whose source root is its own root (exshapes) no longer has Directory.Build.props and the .csproj files rewritten on every run.
 - A filtered `exmod test` run with no summary line passes as `no test matched the filter` only when dotnet printed its no-match line; an assembly xunit skipped in discovery (`Skipping: ... could not find dependent assembly`) or reported as `No test is available in` fails the run, naming the skip reason.
