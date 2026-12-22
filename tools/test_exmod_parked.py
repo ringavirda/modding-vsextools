@@ -81,6 +81,13 @@ class ParkedTests(unittest.TestCase):
         out, runs = r.run("'-Filter', 'F'")
         self.assertEqual(r"(F)&DisplayName!~row: steam-power@a,b\)", runs[0][runs[0].index("--filter") + 1], out)
 
+    def test_a_variant_id_excludes_its_one_row(self):
+        # Fails when the id pattern refuses `/<variant>`, or the variant id gets the three setup terms.
+        r = self.repo("boilers later: hand-cast/lumped\n")
+        out, runs = r.run("'-Filter', 'F'")
+        self.assertNotIn("ignored", out)
+        self.assertEqual(r"(F)&DisplayName!~row: hand-cast/lumped\)", runs[0][runs[0].index("--filter") + 1], out)
+
     def test_a_line_mixing_setup_and_row_ids_parses(self):
         # Fails when the id pattern accepts only plain setup ids, so the line is ignored.
         r = self.repo("steam power: belt-a steam-power@a,b\n")

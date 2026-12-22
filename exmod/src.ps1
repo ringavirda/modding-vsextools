@@ -1196,9 +1196,9 @@ function Get-ExmodTypeAliases([string]$Type) {
 
 # The `dotnet test` filter terms of every row of setup $Setup: the main row (`row: <id>)`) and its variants and tick
 # orders (`row: <id>/...`, `row: <id>@...`), exactly, so a setup whose id starts with another's is not selected. An id
-# with `@` names one tick-order row and gives its one term.
+# with `@` or `/` names one tick-order or variant row and gives its one term.
 function Get-ExmodSetupRowTerms([string]$Setup) {
-  if ($Setup.Contains('@')) { return @("DisplayName~row: $Setup\)") }
+  if ($Setup.Contains('@') -or $Setup.Contains('/')) { return @("DisplayName~row: $Setup\)") }
   @("DisplayName~row: $Setup\)", "DisplayName~row: $Setup/", "DisplayName~row: $Setup@")
 }
 

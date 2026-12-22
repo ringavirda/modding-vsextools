@@ -86,7 +86,7 @@ function Get-ExmodParkedFile {
 
 # Reads the parked-setups list: lines `<feature> <section>: <setup> <setup> ...`, `#` to the end of a line a comment.
 # An id is a setup id, or a setup id and `@<order>` for the one tick-order row of that setup, the order being the
-# comma-joined ids SetupTickOrders.Name writes. Returns { Path; Ids; Features }: the ids in file order without repeats,
+# comma-joined ids SetupTickOrders.Name writes, or `<setup>/<variant>` for the one row of that variant. Returns { Path; Ids; Features }: the ids in file order without repeats,
 # and the number of features that park at least one. A line that does not parse is ignored with a `Parked: line <n> of <path> ignored` warning; a missing or
 # empty file, or /dev/null, parks nothing.
 function Get-ExmodParked {
@@ -99,7 +99,7 @@ function Get-ExmodParked {
       $n++
       $line = ($raw -replace '#.*$', '').Trim()
       if (-not $line) { continue }
-      $m = [regex]::Match($line, '^([a-z0-9][a-z0-9-]*) ([a-z0-9][a-z0-9-]*):((?: +[a-z0-9][a-z0-9.-]*(?:@[a-z0-9][a-z0-9.-]*(?:,[a-z0-9][a-z0-9.-]*)*)?)*)$')
+      $m = [regex]::Match($line, '^([a-z0-9][a-z0-9-]*) ([a-z0-9][a-z0-9-]*):((?: +[a-z0-9][a-z0-9.-]*(?:/[a-z0-9][a-z0-9.-]*)?(?:@[a-z0-9][a-z0-9.-]*(?:,[a-z0-9][a-z0-9.-]*)*)?)*)$')
       if (-not $m.Success) { Write-Host "Parked: line $n of $path ignored" -ForegroundColor Yellow; continue }
       $found = @($m.Groups[3].Value -split ' +' | Where-Object { $_ })
       if ($found) { [void]$features.Add($m.Groups[1].Value) }
