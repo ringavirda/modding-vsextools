@@ -1505,7 +1505,7 @@ function Unlock-ExmodMemory($Reservation, $PeakGb = $null) {
 }
 
 # Commands that take the build lock themselves around the parts that build, or never need it.
-$NoBuildLockCommands = @('check', 'test', 'smoke', 'scenario', 'render', 'shapetool', 'server', 'client', 'debug-adapter', 'results')
+$NoBuildLockCommands = @('check', 'test', 'smoke', 'scenario', 'worlds', 'render', 'shapetool', 'server', 'client', 'debug-adapter', 'results')
 
 function Invoke-ExmodCommand($Resolved, [string[]]$Argv) {
   if ($Resolved.Name -in $NoBuildLockCommands) { & $Resolved.Action $Argv; return }
@@ -1516,7 +1516,7 @@ function Invoke-ExmodCommand($Resolved, [string[]]$Argv) {
 # and their Add-ExmodCommand calls run before dispatch. A file that is not there is skipped rather
 # than fatal: another repo copies this dispatcher with only the stages it wants (see
 # templates/ci/tests.yml), and here a missing one shows up as a missing command in `exmod`.
-foreach ($module in @('provision', 'new', 'scaffold', 'src', 'run', 'debug', 'shapes', 'dist', 'windows')) {
+foreach ($module in @('provision', 'new', 'scaffold', 'src', 'run', 'worlds', 'debug', 'shapes', 'dist', 'windows')) {
   $path = Join-Path $PSScriptRoot "exmod/$module.ps1"
   if (Test-Path $path) { . $path }
 }

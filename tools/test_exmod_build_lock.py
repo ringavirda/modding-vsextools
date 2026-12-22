@@ -152,16 +152,16 @@ Invoke-ExmodCommand (Resolve-ExmodCommand 'render') @()
         self.assertEqual(0, code, out)
         self.assertEqual(["probe", "held", "render", "free"], self.stamp_lines(), out)
 
-    def test_smoke_and_scenario_are_not_held_whole_by_the_dispatcher(self):
-        # Fails if smoke or scenario is left off $NoBuildLockCommands (held).
+    def test_smoke_scenario_and_worlds_are_not_held_whole_by_the_dispatcher(self):
+        # Fails if one of them is left off $NoBuildLockCommands (held).
         body = r"""
-foreach ($name in 'smoke', 'scenario') {
+foreach ($name in 'smoke', 'scenario', 'worlds') {
   Invoke-ExmodCommand ([pscustomobject]@{ Name = $name; Action = { Add-Content $env:TEST_STAMPS ('cmd ' + (Get-LockState)) } }) @()
 }
 """
         code, out = self.run_body(body)
         self.assertEqual(0, code, out)
-        self.assertEqual(["cmd", "free", "cmd", "free"], self.stamp_lines(), out)
+        self.assertEqual(["cmd", "free"] * 3, self.stamp_lines(), out)
 
     def test_waiters_taking_turns_do_not_starve_the_body(self):
         # Fails if the take polls with a short non-blocking attempt.
