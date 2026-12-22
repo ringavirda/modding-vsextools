@@ -1671,6 +1671,16 @@ function Get-ExmodSetupRowTerms([string]$Setup) {
   @("DisplayName~row: $Setup\)", "DisplayName~row: $Setup/", "DisplayName~row: $Setup@")
 }
 
+# True when $Filter is only `DisplayName~row: <setup>` terms joined by `|` and every setup is one of $Parked: such a
+# partition selects no test while they are parked. False for an empty filter or any other term.
+function Test-ExmodAllParked([string]$Filter, [string[]]$Parked) {
+  if (-not $Filter -or -not $Parked) { return $false }
+  foreach ($term in $Filter.Split('|')) {
+    if ($term -notmatch '^DisplayName~row: (.+)$' -or $Matches[1] -notin $Parked) { return $false }
+  }
+  $true
+}
+
 # The setup ids a changed path reaches for one `affectedSetups` entry { class; files; recordings } (folders relative to
 # $Root): a changed file under `files` its own `setup` id (its base name when deleted or unnamed) and the setups whose
 # file names that id as `setups/<id>"`; a changed file under `recordings` the id of its base name. Returns
@@ -2153,6 +2163,7 @@ function Invoke-Test([string[]]$Argv) {
       $item | Select-Object * |
         Add-Member -NotePropertyName Part -NotePropertyValue $part.Name -PassThru -Force |
         Add-Member -NotePropertyName PartFilter -NotePropertyValue $part.Filter -PassThru -Force |
+        Add-Member -NotePropertyName AllParked -NotePropertyValue (Test-ExmodAllParked $part.Filter $parked.Ids) -PassThru -Force |
         Add-Member -NotePropertyName Share -NotePropertyValue $share -PassThru -Force |
         Add-Member -NotePropertyName Log -NotePropertyValue ($item.Log -replace '\.log$', "-$($part.Name).log") -PassThru -Force |
         Add-Member -NotePropertyName Blame -NotePropertyValue "$($item.Blame)-$($part.Name)" -PassThru -Force
@@ -2395,6 +2406,9 @@ function Invoke-Test([string[]]$Argv) {
             if ($filter -and $ok -and $noMatch -and -not $skipped -and -not $unavailable -and -not $item.Shard) {
               $line = 'no test matched the filter'
             }
+            elseif ($item.AllParked -and $ok -and $noMatch -and -not $skipped -and -not $unavailable) {
+              $line = 'every setup parked'
+            }
             elseif ($skipped) {
               $ok = $false
               $line = 'DISCOVERY SKIPPED THE ASSEMBLY - ' + ($skipped.Line -replace '^.*?Skipping:\s*', '')
@@ -2611,7 +2625,8 @@ A test assembly the manifest lists under `partitions` runs, without -Filter, as 
 (see Get-ExmodPartitions): each partition but the last is a `|`-joined filter or `paths`, folders of the test project
 resolved on every run into one `FullyQualifiedName~.<Class>.` term per class declared there (a class an earlier part
 claims or names, or that is a namespace segment, is left to the complement); the last runs everything they leave out. The counts, failures and logs are summed, so the census, zero and drop rules see one
-assembly. A -Filter run is not partitioned.
+assembly. A partition of setup rows that are all parked runs nothing and passes as `every setup parked`. A -Filter
+run is not partitioned.
 
 A -Filter or -Affected run with -Shards above 1 (by default under EXMOD_HEAVY=1) lists the test methods its filter
 selects in each assembly (`dotnet vstest --ListFullyQualifiedTests`, the parked rows left out; a theory's rows are one

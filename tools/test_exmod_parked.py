@@ -9,11 +9,17 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from exmod_harness import PWSH, touch  # noqa: E402
-from test_exmod_affected import Repo  # noqa: E402
+from test_exmod_affected import DOTNET, Repo  # noqa: E402
 
 BELT = "belt lathe: belt-a pulley-b\n"
 TERMS = r"DisplayName!~row: {0}\)&DisplayName!~row: {0}/&DisplayName!~row: {0}@"
 BELT_TERMS = TERMS.format("belt-a") + "&" + TERMS.format("pulley-b")
+
+# DOTNET with no test behind a filter of setup rows.
+NO_ROWS = DOTNET.replace('print("Passed!', '''if "(DisplayName~row: " in " ".join(a):
+    print("No test matches the given testcase filter `" + a[a.index("--filter") + 1] + "` in /x/A.Tests.dll")
+    sys.exit(0)
+print("Passed!''')
 
 
 @unittest.skipUnless(PWSH, "pwsh not available")
@@ -49,6 +55,19 @@ class ParkedTests(unittest.TestCase):
         self.assertEqual(2, len(filters), out)
         self.assertTrue(all(f.endswith("&" + BELT_TERMS) for f in filters), filters)
         self.assertTrue(any(f.startswith("(FullyQualifiedName~.One.)&") for f in filters), filters)
+
+    def test_a_partition_of_parked_setups_alone_passes_and_one_naming_another_setup_fails(self):
+        # Fails when a partition whose setups are all parked is red for having no test, or when an empty partition
+        # passes while it names a setup that is not parked.
+        for row, passes in (("pulley-b", True), ("gone", False)):
+            rows = f"DisplayName~row: belt-a|DisplayName~row: {row}"
+            r = self.repo(BELT, manifest={"partitions": {"A.Tests": {"parts": [{"name": "setups", "filter": rows}, {"name": "rest"}]}}})
+            touch(r.stub, NO_ROWS)
+            os.chmod(r.stub, 0o755)
+            out, runs = r.run("'-AcceptDrop'")
+            self.assertEqual(2, len(runs), out)
+            self.assertRegex(out, r"setups\s+every setup parked" if passes else r"setups\s+NO TEST SUMMARY")
+            self.assertEqual(not passes, "threw:" in out, out)
 
     def test_no_parked_setup_leaves_the_filter_as_given_and_prints_no_parked_line(self):
         # Fails when the Parked line prints unconditionally or the filter is wrapped with nothing to add.
