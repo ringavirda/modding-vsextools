@@ -179,6 +179,61 @@ Try-Case 'shardPorts' { [ordered]@{ Clear = @(Get-ScenarioPorts 42600 2); Skips 
 
 
 @unittest.skipUnless(PWSH, "pwsh not found")
+class LiveRunTests(FixtureRepo):
+    """`exmod test live` through the `test` command, Invoke-Scenario replaced by a recorder."""
+
+    def setUp(self):
+        super().setUp()
+        live = os.path.join(self.repo, "tests", "live")
+        touch(os.path.join(live, "setups", "play.json"), '{"setup": "play", "live": "playthrough"}')
+        touch(os.path.join(live, "setups", "brk.json"), '{"setup": "brk", "live": "player break"}')
+
+    def run_live(self, *argv, body=""):
+        args = ",".join("'%s'" % a for a in ("live",) + argv)
+        return run_cases(self.repo, r"""
+function Get-ExmodLaneTestRefusal { throw 'the suite refusal was asked' }
+function Invoke-Scenario([string[]]$Argv) { $global:CaseOut['ran'] = @($Argv) }
+""" + body + r"""
+Try-Case 'live' { Invoke-ExmodCommand (Resolve-ExmodCommand 'test') @(%s) 6>&1 | ForEach-Object { "$_" } }
+""" % args)
+
+    def test_a_run_takes_the_tagged_files_only(self):
+        # Mutation: the tag filter dropped, so sample and sample-2 run too. Fails here.
+        got = self.run_live("-Port", "42600")
+        self.assertEqual(["exlib/setups/brk", "exlib/setups/play", "-Port", "42600"], got["ran"])
+
+    def test_all_runs_every_file(self):
+        # Mutation: -All left in the options passed on, or ignored so the run takes the tagged files. Fails here.
+        got = self.run_live("-All", "-Port", "42600")
+        self.assertEqual(["-Port", "42600"], as_list(got["ran"])[-2:])
+        self.assertEqual(2, len(got["ran"]), got)
+
+    def test_a_named_file_runs_whatever_its_key(self):
+        # Mutation: the tagged files put ahead of the given names. Fails here.
+        self.assertEqual(["sample"], as_list(self.run_live("sample")["ran"]))
+
+    def test_no_tagged_file_runs_nothing(self):
+        # Mutation: the empty-list return removed, so Invoke-Scenario gets no name and runs every file. Fails here.
+        got = self.run_live(body="Get-ChildItem (Join-Path $RepoRoot 'tests/live/setups') | Remove-Item\n")
+        self.assertNotIn("ran", got)
+        self.assertIn("nothing to run", got["live"])
+
+    def test_a_dry_run_lists_the_files_by_tag_and_starts_nothing(self):
+        # Mutation: the -DryRun return removed, so the scenario run starts. Fails here.
+        # Mutation: the untagged group dropped from Get-LiveListing. Fails here.
+        got = self.run_live("-DryRun")
+        self.assertNotIn("ran", got)
+        self.assertEqual(["player break: 1", "  exlib/setups/brk", "playthrough: 1", "  exlib/setups/play",
+                          "untagged: 2", "  exlib/sample", "  exlib/sample-2",
+                          "4 file(s): 2 tagged, 2 untagged. This run takes 2."], got["live"])
+
+    def test_a_dry_run_with_all_counts_every_file(self):
+        got = self.run_live("-All", "-DryRun")
+        self.assertNotIn("ran", got)
+        self.assertEqual("4 file(s): 2 tagged, 2 untagged. This run takes 4.", got["live"][-1])
+
+
+@unittest.skipUnless(PWSH, "pwsh not found")
 class CommandAndNamesTests(FixtureRepo):
     def test_the_command_line_runs_the_names_in_order(self):
         # Mutation: the verb 'run' replaced by 'play' in Get-ScenarioCommand. Fails here.

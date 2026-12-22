@@ -887,17 +887,75 @@ function Get-ScenarioSources {
     })
 }
 
-# Every scenario file under a source's tests/live, as <modid>/<path without .json>: the factory lines and
-# setups in their subfolders included, the schematics folder, generic.json and coverage-allow.json not.
-function Get-ScenarioNames($Sources) {
+# Every scenario file under a source's tests/live: its Name, <modid>/<path without .json>, and its Path. The
+# factory lines and setups in their subfolders are included, the schematics folder, generic.json and
+# coverage-allow.json not.
+function Get-ScenarioFiles($Sources) {
   return @($Sources | Where-Object { $_.Dir } | ForEach-Object {
       $modId = $_.ModId
       $dir = (Resolve-Path $_.Dir).ProviderPath
       Get-ChildItem $dir -Filter '*.json' -File -Recurse | ForEach-Object {
-        [IO.Path]::GetRelativePath($dir, $_.FullName).Replace('\', '/') -replace '\.json$', ''
-      } | Where-Object { $_ -notlike 'schematics/*' -and $_ -notin @('generic', 'coverage-allow') } |
-        Sort-Object | ForEach-Object { "$modId/$_" }
+        [pscustomobject]@{ Name = [IO.Path]::GetRelativePath($dir, $_.FullName).Replace('\', '/') -replace '\.json$', ''; Path = $_.FullName }
+      } | Where-Object { $_.Name -notlike 'schematics/*' -and $_.Name -notin @('generic', 'coverage-allow') } |
+        Sort-Object Name | ForEach-Object { [pscustomobject]@{ Name = "$modId/$($_.Name)"; Path = $_.Path } }
     })
+}
+
+function Get-ScenarioNames($Sources) {
+  return @(Get-ScenarioFiles $Sources | ForEach-Object { $_.Name })
+}
+
+# The values a scenario file's `live` key takes, in the order `exmod test live -DryRun` lists them; the reader
+# that refuses any other is exlib's SetupFileModel.
+$LiveReasons = @('player break', 'reload', 'engine order', 'playthrough')
+
+# A scenario file's `live` value, or $null when it has none or is no JSON object.
+function Get-ScenarioLiveTag([string]$Path) {
+  try { $root = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable }
+  catch { return $null }
+  if ($root -is [System.Collections.IDictionary]) { return $root['live'] }
+  return $null
+}
+
+# The lines of `exmod test live -DryRun` over $Files (Name, Tag): each tag with its count and names, the files
+# without one last, then the counts of the files and of the $Chosen names a run takes.
+function Get-LiveListing($Files, [string[]]$Chosen) {
+  $tags = @($LiveReasons) + @($Files | ForEach-Object { $_.Tag } | Where-Object { $_ -and $_ -notin $LiveReasons } | Sort-Object -Unique)
+  foreach ($tag in $tags + @($null)) {
+    $of = @($Files | Where-Object { if ($tag) { $_.Tag -eq $tag } else { -not $_.Tag } })
+    if (-not $of) { continue }
+    "$(if ($tag) { $tag } else { 'untagged' }): $($of.Count)"
+    foreach ($file in $of) { "  $($file.Name)" }
+  }
+  $tagged = @($Files | Where-Object { $_.Tag }).Count
+  "$($Files.Count) file(s): $tagged tagged, $($Files.Count - $tagged) untagged. This run takes $(@($Chosen).Count)."
+}
+
+# `exmod test live`: `exmod scenario` over the files that carry a `live` key, over every file with -All, or over
+# the names given. -DryRun lists the files by tag and the count a run would take, and starts nothing.
+function Invoke-LiveTest([string[]]$Argv) {
+  $all = Get-Flag $Argv '-All'
+  $rest = @($Argv | Where-Object { $_ -notin @('-All', '-DryRun') })
+  $opts = Get-ScenarioOptions $rest
+  $present = @(Get-ScenarioSources | Where-Object { $_.Dir -and (Test-Path $_.Dir) })
+  if (-not $present) { throw "No tests/live under $RepoRoot." }
+  $files = @(Get-ScenarioFiles $present | ForEach-Object {
+      [pscustomobject]@{ Name = $_.Name; Tag = Get-ScenarioLiveTag $_.Path }
+    })
+  $chosen = if ($opts.Names) { @(Expand-ScenarioNames $opts.Names $present[0].ModId) }
+  elseif ($all) { @($files | ForEach-Object { $_.Name }) }
+  else { @($files | Where-Object { $_.Tag } | ForEach-Object { $_.Name }) }
+  if (Get-Flag $Argv '-DryRun') {
+    Get-LiveListing $files $chosen | ForEach-Object { Write-Host $_ }
+    return
+  }
+  # Invoke-Scenario given no name runs every file.
+  if (-not $chosen) {
+    Write-Host "No file under tests/live has a ``live`` key: nothing to run (-All runs every file)."
+    return
+  }
+  if (-not $opts.Names -and -not $all) { $rest = @($chosen) + $rest }
+  Invoke-Scenario $rest
 }
 
 # A bare stem is filed under $DefaultMod, the repository's first mod; a name with a slash is taken as given.

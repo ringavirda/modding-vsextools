@@ -1976,6 +1976,10 @@ function Get-ExmodLaneTestRefusal([string[]]$Argv) {
 
 Add-ExmodCommand -Group source -Name test -Summary 'run the test suites, one lane per game version' -Action {
   param([string[]]$Argv)
+  if ($Argv.Count -gt 0 -and $Argv[0] -eq 'live') {
+    Invoke-LiveTest @($Argv | Select-Object -Skip 1)
+    return
+  }
   $refusal = Get-ExmodLaneTestRefusal $Argv
   if ($refusal) {
     Write-Host "exmod test refused in a lane worktree: $refusal." -ForegroundColor Red
@@ -1983,6 +1987,7 @@ Add-ExmodCommand -Group source -Name test -Summary 'run the test suites, one lan
   }
   Invoke-Test $Argv
 } -Detail @'
+exmod test live [<name>...] [-All] [-DryRun] [scenario options]
 exmod test [latest|all|1.22|1.21|1.20] [-Filter <expr>] [-Parts <names>|red] [-Affected [-Base <ref>] [-ExlibBase <ref>] [-List]] [-StopOnRed] [-Throttle <n>] [-Coverage] [-AcceptDrop] [-NoBuild]
 
 Builds every test project for the requested series (unless -NoBuild), then runs the suites in parallel - one lane per
@@ -1990,6 +1995,8 @@ Builds every test project for the requested series (unless -NoBuild), then runs 
 needs nothing installed first. A series' test projects build in one parallel MSBuild call, so the
 mod projects they share build once.
 
+  live        `exmod scenario` over the tests/live files that carry a `live` key; -All runs every file, a name
+              runs that file whatever its key, and -DryRun lists the files by tag and starts nothing
   latest      1.22 only (the default)
   all         every supported series
   -Filter     handed to dotnet test --filter, so it takes that grammar: FullyQualifiedName~Boiler,
