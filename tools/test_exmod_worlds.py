@@ -124,6 +124,39 @@ Try-Case 'same' { @(Compare-WorldCounts $a $a).Count }
              "blockEntities game:c: 0 -> 1", "columns: 2 -> 1"], got["diff"])
         self.assertEqual(0, got["same"])
 
+    def test_a_record_leaves_out_the_counts_of_the_domains_it_names_and_no_others(self):
+        # Fails if a named domain is still compared, another domain or the column count is left out, or an
+        # unknown code of a named domain passes.
+        got = self.run_cases(r"""
+$a = '{"uncounted":{"game":"torn column"},"columns":2,"blocks":{"iiex:a":3,"game:b":1},"blockEntities":{"game:c":1},"stacks":{"block game:d":2,"item game:e":1,"item iiex:f":1}}' | ConvertFrom-Json
+$b = '{"columns":1,"blocks":{"iiex:a":2},"blockEntities":{},"stacks":{},"unknown":["block game:z"]}' | ConvertFrom-Json
+Try-Case 'diff' { @(Compare-WorldCounts $a $b) }
+Try-Case 'problems' { @(Get-WorldProblems @() $b $a) }
+""")
+        self.assertEqual(["blocks iiex:a: 3 -> 2", "stacks item iiex:f: 1 -> 0", "columns: 2 -> 1"], got["diff"])
+        self.assertEqual(["1 unknown code(s)", "block game:z"], got["problems"][:2])
+
+    def test_a_run_says_what_it_does_not_compare_and_refuses_a_domain_without_a_reason(self):
+        # Fails if the run compares a named domain, leaves the exception unsaid, gives it to a world whose
+        # record names none, or boots on an entry without a reason.
+        self.world("a.vcdbs")
+        self.world("b.vcdbs")
+        record = '{"uncounted":{"game":"torn column"},"columns":2,"blocks":{"game:rock":9},"blockEntities":{},"stacks":{}}'
+        touch(os.path.join(self.worlds, "a.counts.json"), record)
+        touch(os.path.join(self.worlds, "b.counts.json"), record.replace('"uncounted":{"game":"torn column"},', ''))
+        got = self.run_cases(RUN_STUBS + r"""
+$global:Fake = [pscustomobject]@{ Lines = @(); Text = (New-Report) }
+Try-Case 'run' { Run-Worlds @('-Pack', $env:PACK) }
+Set-Content (Join-Path $env:EXMOD_WORLDS 'b.counts.json') '{"uncounted":{"game":" "}}'
+Try-Case 'bare' { Run-Worlds @('-Pack', $env:PACK) }
+""", PACK=self.pack)
+        self.assertIn("  counts not compared: game (torn column)", got["run"])
+        self.assertEqual(1, sum("not compared" in line for line in got["run"]))
+        self.assertIn("  blocks game:rock: 9 -> 5", got["run"])
+        self.assertIn("threw: exmod worlds failed: b", got["run"])
+        # one line: nothing was built or counted before the throw
+        self.assertRegex(got["bare"], r"^threw: .*b\.counts\.json gives no reason for 'game'")
+
     def test_each_fault_fails_a_world_and_a_quiet_log_does_not(self):
         # Fails if any one of the log patterns, the unknown list, the missing report or the record is skipped.
         got = self.run_cases(r"""

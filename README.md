@@ -92,7 +92,7 @@ package
 
 | command | what it does |
 |---|---|
-| `pack` | zip every mod for every game version |
+| `pack` | zip every mod for the current game version |
 | `bundle` | the developer bundle: harness and generators |
 | `nuget` | the NuGet packages |
 | `release` | check that a version is ready to tag |

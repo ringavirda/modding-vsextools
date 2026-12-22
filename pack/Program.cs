@@ -41,24 +41,13 @@ public record ModProject(
   string Version
 );
 
-/// <summary>A supported game version to publish for: its TFM, the game version stamped into the
-/// packaged modinfo, and whether it's the current (non-legacy) target. Keep in sync with the version
-/// manifest in mods/Directory.Build.props (Cake can't read MSBuild, so this is the one duplication -
-/// same as the CI workflows).</summary>
-public record GameTarget(string Tfm, string GameVersion, bool IsCurrent);
+/// <summary>A game version to publish for: its TFM and the game version of the packaged modinfo. Keep
+/// in sync with the version manifest in mods/Directory.Build.props (Cake can't read MSBuild, so this is
+/// the one duplication - same as the CI workflows).</summary>
+public record GameTarget(string Tfm, string GameVersion);
 
 public class BuildContext : FrostingContext {
-  // Every supported game version. The legacy ones (IsCurrent=false) build with -p:Legacy=true and
-  // land in a per-TFM output path; their packaged modinfo gets its game dependency rewritten.
-  public static readonly GameTarget[] GameTargets =
-  [
-    new GameTarget("net10.0", "1.22.0", true),
-    new GameTarget("net8.0", "1.21.0", false),
-    new GameTarget("net7.0", "1.20.0", false),
-  ];
-
-  // The game dependency the source modinfo.json files declare (= the current version's floor).
-  public const string SourceGameVersion = "1.22.0";
+  public static readonly GameTarget Target = new("net10.0", "1.22.0");
 
   public string BuildConfiguration { get; }
   public bool SkipJsonValidation { get; }
@@ -145,12 +134,9 @@ public class BuildContext : FrostingContext {
     return $"{parent.Replace('\\', '/')}/{name}";
   }
 
-  /// <summary>The publish output for a project+target. The current version uses the flat
-  /// Mods/mod path; legacy targets append their TFM (see the mod csproj OutputPath).</summary>
-  public string PublishDir(ModProject project, GameTarget target) =>
-    target.IsCurrent
-      ? Repo($"{project.ProjectDir}/bin/{BuildConfiguration}/Mods/mod/publish")
-      : Repo($"{project.ProjectDir}/bin/{BuildConfiguration}/{target.Tfm}/Mods/mod/publish");
+  /// <summary>The publish output of a project (see the mod csproj OutputPath).</summary>
+  public string PublishDir(ModProject project) =>
+    Repo($"{project.ProjectDir}/bin/{BuildConfiguration}/Mods/mod/publish");
 }
 
 [TaskName("ValidateJson")]
@@ -183,47 +169,35 @@ public sealed class BuildTask : FrostingTask<BuildContext> {
   public override void Run(BuildContext context) {
     foreach (var project in context.Projects) {
       string csproj = context.Repo($"{project.ProjectDir}/{project.Folder}.csproj");
-      // Wipe the whole bin so stale per-version outputs can't leak into a package.
+      // Wipe the whole bin so stale outputs can't leak into a package.
       string binDir = context.Repo($"{project.ProjectDir}/bin/{context.BuildConfiguration}");
       context.EnsureDirectoryExists(binDir);
       context.CleanDirectory(binDir);
 
-      foreach (var target in BuildContext.GameTargets) {
+      context.DotNetPublish(
+        csproj,
+        new DotNetPublishSettings {
+          Configuration = context.BuildConfiguration,
+          Framework = BuildContext.Target.Tfm,
+        }
+      );
+
+      // ExpandedLib.Industry is not its own ModProject - it is a second assembly inside exlib's
+      // zip rather than a mod of its own - so it has no entry in Projects and nothing above
+      // builds it. (It does ship as its own NuGet package; that is dotnet pack's business.) Its
+      // OutputPath mirrors ExpandedLib.csproj's exactly (same mod-output/publish folder), so
+      // publishing it here lands exlib.industry.dll right beside exlib.dll with no extra copy
+      // step.
+      if (project.Id == "exlib") {
         context.DotNetPublish(
-          csproj,
+          context.Repo(
+            $"{BuildContext.Sibling(project.ModFolder, "ExpandedLib.Industry")}/ExpandedLib.Industry.csproj"
+          ),
           new DotNetPublishSettings {
             Configuration = context.BuildConfiguration,
-            Framework = target.Tfm,
-            // -p:Legacy=true makes the mod multi-target so the legacy TFMs exist; harmless for the
-            // current one (it stays the flat, non-legacy output).
-            MSBuildSettings = new DotNetMSBuildSettings().WithProperty(
-              "Legacy",
-              "true"
-            ),
+            Framework = BuildContext.Target.Tfm,
           }
         );
-
-        // ExpandedLib.Industry is not its own ModProject - it is a second assembly inside exlib's
-        // zip rather than a mod of its own - so it has no entry in Projects and nothing above
-        // builds it. (It does ship as its own NuGet package; that is dotnet pack's business.) Its
-        // OutputPath mirrors ExpandedLib.csproj's exactly (same mod-output/publish folder per
-        // target), so publishing it here lands exlib.industry.dll right beside exlib.dll with no
-        // extra copy step.
-        if (project.Id == "exlib") {
-          context.DotNetPublish(
-            context.Repo(
-              $"{BuildContext.Sibling(project.ModFolder, "ExpandedLib.Industry")}/ExpandedLib.Industry.csproj"
-            ),
-            new DotNetPublishSettings {
-              Configuration = context.BuildConfiguration,
-              Framework = target.Tfm,
-              MSBuildSettings = new DotNetMSBuildSettings().WithProperty(
-                "Legacy",
-                "true"
-              ),
-            }
-          );
-        }
       }
     }
   }
@@ -236,65 +210,41 @@ public sealed class PackageTask : FrostingTask<BuildContext> {
     context.EnsureDirectoryExists(context.Repo("dist/Releases"));
     context.CleanDirectory(context.Repo("dist/Releases"));
 
-    // One archive per (game version, mod), grouped into a per-version folder. Legacy
-    // targets get a trailing game-version suffix so the files are distinguishable; the
-    // current version stays unsuffixed:
-    //   dist/Releases/<gameVersion>/<modid>_<modVersion>.zip            (current)
-    //   dist/Releases/<gameVersion>/<modid>_<modVersion>_<gameVersion>.zip (legacy)
-    foreach (var target in BuildContext.GameTargets) {
-      foreach (var project in context.Projects) {
-        string stageDir = context.Repo($"dist/Releases/{target.GameVersion}/{project.ModId}");
-        context.EnsureDirectoryExists(stageDir);
+    // One archive per mod: dist/Releases/<gameVersion>/<modid>_<modVersion>.zip
+    string gameVersion = BuildContext.Target.GameVersion;
+    foreach (var project in context.Projects) {
+      string stageDir = context.Repo($"dist/Releases/{gameVersion}/{project.ModId}");
+      context.EnsureDirectoryExists(stageDir);
 
-        context.CopyFiles($"{context.PublishDir(project, target)}/*", stageDir);
-        // Copy assets from the per-target PUBLISH output, NOT from raw source: the csproj applies
-        // per-game-version `Content Remove` filtering (e.g. legacy-only patches whose crushed codes
-        // don't resolve on newer versions), and only the publish output reflects it. Copying source
-        // assets here bypassed that and shipped both versions' files into every package, which
-        // crashed clients on world-load when the wrong patch referenced a non-existent stack.
-        if (
-          context.DirectoryExists(
-            $"{context.PublishDir(project, target)}/assets"
-          )
-        )
-          context.CopyDirectory(
-            $"{context.PublishDir(project, target)}/assets",
-            $"{stageDir}/assets"
-          );
-        string modIcon = context.Repo($"{project.ProjectDir}/modicon.png");
-        if (context.FileExists(modIcon))
-          context.CopyFile(modIcon, $"{stageDir}/modicon.png");
-        // The licence travels inside the zip. A download from ModDB carries no repository context of
-        // its own, so this is the only copy the person holding the file has.
-        context.CopyFile(context.Repo("LICENSE"), $"{stageDir}/LICENSE.txt");
-
-        // Authoritative modinfo: the source declares the current game version, so point the game
-        // dependency at this target's version (no-op for the current one). A source that declares any
-        // other version leaves every legacy zip claiming the wrong floor, and a string replace that
-        // matches nothing reports success - so the declaration is checked rather than assumed.
-        string source = File.ReadAllText(context.Repo($"{project.ProjectDir}/modinfo.json"));
-        string declared = $"\"game\": \"{BuildContext.SourceGameVersion}\"";
-        if (!source.Contains(declared))
-          throw new InvalidOperationException(
-            $"{project.ProjectDir}/modinfo.json must declare {declared} - the packaged game "
-              + $"dependency is rewritten from it per target. Found: "
-              + $"{GameDependencyOf(source)}."
-          );
-
-        string modinfo = source.Replace(
-          declared,
-          $"\"game\": \"{target.GameVersion}\""
+      context.CopyFiles($"{context.PublishDir(project)}/*", stageDir);
+      // Copy assets from the PUBLISH output, NOT from raw source: the csproj may filter them with
+      // `Content Remove`, and only the publish output reflects it.
+      if (context.DirectoryExists($"{context.PublishDir(project)}/assets"))
+        context.CopyDirectory(
+          $"{context.PublishDir(project)}/assets",
+          $"{stageDir}/assets"
         );
-        File.WriteAllText($"{stageDir}/modinfo.json", modinfo);
+      string modIcon = context.Repo($"{project.ProjectDir}/modicon.png");
+      if (context.FileExists(modIcon))
+        context.CopyFile(modIcon, $"{stageDir}/modicon.png");
+      // The licence travels inside the zip. A download from ModDB carries no repository context of
+      // its own, so this is the only copy the person holding the file has.
+      context.CopyFile(context.Repo("LICENSE"), $"{stageDir}/LICENSE.txt");
 
-        string versionSuffix = target.IsCurrent ? "" : $"_{target.GameVersion}";
-        context.Zip(
-          stageDir,
-          context.Repo(
-            $"dist/Releases/{target.GameVersion}/{project.ModId}_{project.Version}{versionSuffix}.zip"
-          )
+      // Authoritative modinfo: the source one, which must declare the game version packed for.
+      string source = File.ReadAllText(context.Repo($"{project.ProjectDir}/modinfo.json"));
+      string declared = $"\"game\": \"{gameVersion}\"";
+      if (!source.Contains(declared))
+        throw new InvalidOperationException(
+          $"{project.ProjectDir}/modinfo.json must declare {declared}. Found: "
+            + $"{GameDependencyOf(source)}."
         );
-      }
+      File.WriteAllText($"{stageDir}/modinfo.json", source);
+
+      context.Zip(
+        stageDir,
+        context.Repo($"dist/Releases/{gameVersion}/{project.ModId}_{project.Version}.zip")
+      );
     }
   }
 
@@ -318,7 +268,7 @@ public sealed class PackageTestingTask : FrostingTask<BuildContext> {
   // Not part of the Default chain - built on demand with `dotnet run -- --target=PackageTesting`
   // when a release actually attaches the dev bundle.
   //
-  // Built for the CURRENT game version only (net10.0 / 1.22); on 1.20/1.21 reference it from source.
+  // Built for net10.0 / 1.22.
   const string BundleReadme =
     "ExpandedLib dev bundle - headless test harness + source generators\n"
     + "\n"
@@ -351,24 +301,23 @@ public sealed class PackageTestingTask : FrostingTask<BuildContext> {
     + "See the wiki: https://github.com/ringavirda/modding-vsexmods/wiki/Testing-Harness\n";
 
   public override void Run(BuildContext context) {
-    var current = Array.Find(BuildContext.GameTargets, t => t.IsCurrent)!;
     var exlib = context.Projects.Find(p => p.Id == "exlib")!;
 
-    // Build the harness for the current target (single-TFM => flat bin/<config> output).
+    // Build the harness (single-TFM => flat bin/<config> output).
     context.DotNetBuild(
       context.Repo(
         $"{BuildContext.Sibling(exlib.ModFolder, "ExpandedLib.Testing")}/ExpandedLib.Testing.csproj"
       ),
       new DotNetBuildSettings {
         Configuration = context.BuildConfiguration,
-        Framework = current.Tfm,
+        Framework = BuildContext.Target.Tfm,
       }
     );
 
     // Hyphen, not a dot, in the basename: GitHub's release-asset uploader sniffs content type from
     // the filename and rejects a dotted name segment (exlib.testing_x.zip) with "we can't process
     // this file". exlib-testing_<version>.zip keeps the _<version> convention and uploads cleanly.
-    string stageDir = context.Repo($"dist/Releases/{current.GameVersion}/exlib-testing");
+    string stageDir = context.Repo($"dist/Releases/{BuildContext.Target.GameVersion}/exlib-testing");
     context.EnsureDirectoryExists(stageDir);
 
     context.CopyFile(
@@ -380,7 +329,7 @@ public sealed class PackageTestingTask : FrostingTask<BuildContext> {
     // exlib.dll comes from exlib's own publish output (the harness references it Private=false, so
     // it isn't copied into the harness bin). The assembly file is exlib.dll (AssemblyName "exlib").
     context.CopyFile(
-      $"{context.PublishDir(exlib, current)}/exlib.dll",
+      $"{context.PublishDir(exlib)}/exlib.dll",
       $"{stageDir}/exlib.dll"
     );
     // The XML docs beside each dll are what give a consumer IntelliSense over the public surface;
@@ -396,7 +345,7 @@ public sealed class PackageTestingTask : FrostingTask<BuildContext> {
     );
     CopyDocsIfPresent(
       context,
-      $"{context.PublishDir(exlib, current)}/exlib.xml",
+      $"{context.PublishDir(exlib)}/exlib.xml",
       $"{stageDir}/exlib.xml"
     );
     // The source generators, under analyzers/. Without them the wiki's canonical config recipe -
@@ -423,7 +372,7 @@ public sealed class PackageTestingTask : FrostingTask<BuildContext> {
 
     context.Zip(
       stageDir,
-      context.Repo($"dist/Releases/{current.GameVersion}/exlib-testing_{exlib.Version}.zip")
+      context.Repo($"dist/Releases/{BuildContext.Target.GameVersion}/exlib-testing_{exlib.Version}.zip")
     );
   }
 

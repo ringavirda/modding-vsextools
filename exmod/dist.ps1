@@ -1,6 +1,6 @@
 # Packaging and release: turning the checkout into the files people download.
 #
-#   exmod pack      every mod, every game version, zipped
+#   exmod pack      every mod zipped for the current game version
 #   exmod bundle    the developer bundle: test harness, generators, docs
 #   exmod nuget     the NuGet packages
 #   exmod release   check that a version is ready to tag
@@ -66,18 +66,17 @@ function Invoke-Pack([string[]]$Argv) {
   }
 }
 
-Add-ExmodCommand -Group package -Name pack -Summary 'zip every mod for every game version' -Action {
+Add-ExmodCommand -Group package -Name pack -Summary 'zip every mod for the current game version' -Action {
   param([string[]]$Argv) Invoke-Pack $Argv
 } -Detail @'
 exmod pack [-Configuration Release|Debug] [-All]
 
-Builds every mod for every supported game version and zips one archive per (game version, mod) into
-dist/Releases/<gameVersion>/. The archives carry the publish output, the per-version assets, the
-mod icon, a modinfo whose game dependency is rewritten to that version, and LICENSE.txt.
+Builds every mod for the current game version and zips one archive per mod into
+dist/Releases/<gameVersion>/. The archives carry the publish output, its assets, the mod icon, the
+mod's modinfo, and LICENSE.txt.
 
-Assets are taken from the publish output rather than from the source tree, because each game
-version filters its own (a legacy-only patch whose codes do not resolve on a newer version is
-removed there and nowhere else).
+Assets are taken from the publish output rather than from the source tree, so what the csproj
+filters out stays out.
 
 A Release pack of a repository whose exmod.json names `shippedCodes` adds the packed versions' codes to
 that list (see `exmod codes`), and is refused while a version the last pack left in dist/Releases is not
@@ -109,7 +108,7 @@ both XML documentation files, the source generators under analyzers/, LICENSE.tx
 explaining how to reference them from a test project outside this repo.
 
 The harness is a developer library rather than a game mod, so it is not a mod zip. It is built for
-the current game version only; on 1.21 and 1.20 a consumer references it from source.
+the current game version only.
 '@
 
 #endregion

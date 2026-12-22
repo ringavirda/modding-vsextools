@@ -74,16 +74,31 @@ function Get-WorldsServerConfig([string]$SavePath) {
   return $config
 }
 
+# The domains a record leaves out of the comparison, from its `uncounted` object of domain to reason. Empty
+# when the record or the object is absent; throws, naming $Path, when an entry gives no reason.
+function Get-WorldUncounted($Record, [string]$Path) {
+  $uncounted = @{}
+  if (-not $Record -or -not $Record.PSObject.Properties['uncounted']) { return $uncounted }
+  foreach ($p in $Record.uncounted.PSObject.Properties) {
+    if ([string]::IsNullOrWhiteSpace($p.Value)) { throw "$Path gives no reason for '$($p.Name)'." }
+    $uncounted[$p.Name] = $p.Value
+  }
+  return $uncounted
+}
+
 # One line per code whose count differs between a record and a report, as `<table> <code>: <was> -> <is>`,
-# then `columns: <was> -> <is>` when the columns counted differ.
+# then `columns: <was> -> <is>` when the columns counted differ. Codes of the record's uncounted domains are
+# left out.
 function Compare-WorldCounts($Record, $Report) {
   $out = @()
+  $uncounted = Get-WorldUncounted $Record
   foreach ($table in $WorldsTables) {
     $was = @{}
     $is = @{}
     foreach ($p in $Record.$table.PSObject.Properties) { $was[$p.Name] = $p.Value }
     foreach ($p in $Report.$table.PSObject.Properties) { $is[$p.Name] = $p.Value }
     foreach ($code in (@($was.Keys) + @($is.Keys) | Sort-Object -Unique -CaseSensitive)) {
+      if ($uncounted.ContainsKey((($code -replace '^(block|item) ', '') -split ':')[0])) { continue }
       $a = [long]($was[$code] ?? 0)
       $b = [long]($is[$code] ?? 0)
       if ($a -ne $b) { $out += "$table ${code}: $a -> $b" }
@@ -189,7 +204,15 @@ function Invoke-Worlds([string[]]$Argv) {
   }
 
   $losses = @{}
-  foreach ($save in $saves) { $losses[$save.FullName] = Get-WorldLosses $save }
+  $records = @{}
+  $uncounted = @{}
+  foreach ($save in $saves) {
+    $losses[$save.FullName] = Get-WorldLosses $save
+    $recordPath = Get-WorldRecordPath $save
+    if (-not (Test-Path -LiteralPath $recordPath)) { continue }
+    $records[$save.FullName] = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
+    $uncounted[$save.FullName] = Get-WorldUncounted $records[$save.FullName] $recordPath
+  }
 
   $stage = @{}
   Invoke-WithBuildLock {
@@ -201,7 +224,7 @@ function Invoke-Worlds([string[]]$Argv) {
   $failed = @()
   foreach ($save in $saves) {
     $recordPath = Get-WorldRecordPath $save
-    $known = if (Test-Path -LiteralPath $recordPath) { Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json } else { $null }
+    $known = $records[$save.FullName]
     Write-Host ("== {0} at {1:HH:mm:ss}" -f $save.BaseName, (Get-Date))
     if (-not $known -and -not $record) {
       Write-Host "  no record at $recordPath (write it with -Record)"
@@ -220,6 +243,11 @@ function Invoke-Worlds([string[]]$Argv) {
         "$table $total"
       }
       Write-Host "  columns $($report.columns) (skipped $($report.skipped)), $($sums -join ', ')"
+      if ($known) {
+        foreach ($domain in $uncounted[$save.FullName].Keys | Sort-Object) {
+          Write-Host "  counts not compared: $domain ($($uncounted[$save.FullName][$domain]))"
+        }
+      }
       foreach ($code in @($report.unknown | Where-Object { $expected.ContainsKey($_) })) {
         Write-Host "  expected loss: $code ($($expected[$code]))"
       }
@@ -258,7 +286,8 @@ A world fails on an [Error] or [Fatal] log line, a block entity the game drops, 
 not know, or a count that differs from its record <world>.counts.json beside the save; so does a world with
 no record. A code the world is expected to lose is named in <world>.losses.json beside the save, an object
 of "<block|item> <code>" to the reason, and does not fail it; "log <text>" does the same for the log lines
-holding that text. The log and counts of each world's last run are kept in .game/.worlds-last/<name>.
+holding that text. A record may carry "uncounted", an object of domain to reason: the counts of that
+domain's codes are not compared, while an unknown code of any domain still fails. The log and counts of each world's last run are kept in .game/.worlds-last/<name>.
 
   -Pack      a folder of mod zips to load in place of the built mods
   -World     only these, named by file name without .vcdbs
