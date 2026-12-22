@@ -435,52 +435,79 @@ class MemoryTests(unittest.TestCase):
         self.assertIn("(real use: 5 GiB available)", w.text())
         w.finish()
 
-    def ticket(self, name, gb, asked=0, owner=None):
-        """A waiter of gb GiB that asked at `asked` ticks, owned by this (live) process unless owner is given."""
+    def ticks_ago(self, seconds):
+        """The .NET UTC ticks of `seconds` seconds ago."""
+        return int((time.time() - seconds + 62135596800) * 1e7)
+
+    def ticket(self, name, gb, asked=None, owner=None):
+        """A waiter of gb GiB that asked at `asked` ticks (a minute ago by default), owned by this (live) process unless owner is given."""
+        asked = self.ticks_ago(60) if asked is None else asked
         touch(os.path.join(self.mem, f"waiting-{name}.json"),
               json.dumps({"owner": os.getpid() if owner is None else owner, "label": name, "gb": gb, "charge": gb,
                           "asked": asked}))
 
-    def test_a_later_run_queues_behind_a_waiter_it_does_not_fit_beside(self):
-        # Fails when the waiters ahead are not read (the small run, which fits the 4 GiB of room alone, is granted) or when
-        # the first waiter leaves no waiting file.
+    def test_a_run_that_fits_is_granted_past_a_larger_waiter_that_does_not(self):
+        # Fails when the charges of the waiters ahead are counted again (the small run, which fits the 4 GiB of room alone, waits
+        # behind the 8 of big), or when the first waiter leaves no waiting file (big is not listed ahead).
         self.fake_proc(100, 1)
         self.book("a", 4, [100])
         big = self.ask_free(8, "big", 4)
         big.wait_for("waits for 8 GiB")
-        small = self.ask_free(1, "small", 4)
-        small.wait_for("; ahead: big (8 GiB)", LOAD)
-        small.never("took", 4)
+        self.assertEqual(1, len(self.files(r"waiting-.*\.json")))
+        small = self.ask_free(1, "small", 4, hold_s=4)
+        small.wait_for("took 1 GiB of 40", 8)
+        self.assertNotIn("took 8", big.text())
         self.set_available(12)
         big.wait_for("took 8 GiB of 40", 8)
-        small.wait_for("took 1 GiB of 40", 8)
         big.finish()
         small.finish()
         self.assertEqual([], self.files(r"waiting-.*\.json"))
 
-    def test_a_run_that_fits_beside_every_waiter_ahead_is_granted_and_one_that_asked_later_counts_for_nothing(self):
-        # Fails when only the largest waiter ahead is counted (the run of 4 is granted: 4 + 4 of 10), when the waiters
-        # ahead are not added to the run's own charge (the same), or when a waiter that asked later counts (the run of 3
-        # waits behind its 30).
+    def test_a_run_is_granted_past_waiters_ahead_only_while_it_fits_the_room(self):
+        # Fails when the room is not compared to the run's own charge (the run of 5 is granted on 4 GiB of room).
         self.fake_proc(100, 1)
         self.book("a", 4, [100])
         self.ticket("x", 3)
-        self.ticket("y", 4)
-        self.ticket("late", 30, asked=2 ** 62)
-        four = self.ask_free(4, "four", 10)
-        four.wait_for("; ahead: ")
-        four.never("took", 3)
-        self.assertNotIn("late", four.text())
-        os.killpg(four.proc.pid, signal.SIGKILL)
-        three = self.ask_free(3, "three", 10)
-        three.wait_for("took 3 GiB of 40", 8)
-        three.finish()
+        five = self.ask_free(5, "five", 4)
+        five.wait_for("; ahead: x (3 GiB)")
+        five.never("took", 3)
 
-    def test_the_waiting_file_of_a_dead_owner_is_ignored_and_removed(self):
-        # Fails when the owner of a waiting file is not checked (the run of 3 waits behind a process that is gone).
+    def test_nobody_passes_a_waiter_that_has_waited_past_the_starvation_limit(self):
+        # Fails when the starvation limit is ignored (the run of 1 is granted past the waiter of 30 that asked 2000 s ago),
+        # or when it is read as minutes (1200 of them) or measured from the wrong end (a waiter of a minute ago blocks).
         self.fake_proc(100, 1)
         self.book("a", 4, [100])
-        self.ticket("gone", 30, owner=self.dead_pid())
+        self.ticket("old", 30, asked=self.ticks_ago(2000))
+        small = self.ask_free(1, "small", 8)
+        small.wait_for("; ahead: old (30 GiB)")
+        small.never("took", 3)
+        os.killpg(small.proc.pid, signal.SIGKILL)
+        short = self.ask_free(1, "short", 8, hold_s=1, EXMOD_MEMORY_STARVE_S="3000")
+        short.wait_for("took 1 GiB of 40", 8)
+        short.finish()
+
+    def test_a_waiter_that_waits_past_the_limit_is_granted_first_when_room_rises(self):
+        # Fails when the limit is not read from EXMOD_MEMORY_STARVE_S (the run of 1 is granted at once on 2 GiB of room),
+        # or when the starved waiter is not granted by its own charge (it waits on, with the run of 1 behind it).
+        self.fake_proc(100, 1)
+        self.book("a", 4, [100])
+        head = self.ask_free(4, "head", 2, EXMOD_MEMORY_STARVE_S="2")
+        head.wait_for("waits for 4 GiB")
+        time.sleep(3)
+        tail = self.ask_free(1, "tail", 2, EXMOD_MEMORY_STARVE_S="2")
+        tail.wait_for("; ahead: head (4 GiB)")
+        tail.never("took", 3)
+        self.set_available(6)
+        head.wait_for("took 4 GiB of 40", 8)
+        tail.wait_for("took 1 GiB of 40", 8)
+        head.finish()
+        tail.finish()
+
+    def test_the_waiting_file_of_a_dead_owner_is_ignored_and_removed(self):
+        # Fails when the owner of a waiting file is not checked (the run of 3 waits behind a starved process that is gone).
+        self.fake_proc(100, 1)
+        self.book("a", 4, [100])
+        self.ticket("gone", 30, asked=self.ticks_ago(2000), owner=self.dead_pid())
         w = self.ask_free(3, "w", 10)
         w.wait_for("took 3 GiB of 40", 8)
         self.assertFalse(os.path.exists(os.path.join(self.mem, "waiting-gone.json")))
@@ -497,23 +524,18 @@ class MemoryTests(unittest.TestCase):
         self.assertIn("abandoned", out)
         self.assertIn("left=0", out)
 
-    def test_the_charges_of_running_hosts_and_waiters_ahead_are_held_under_the_budget(self):
-        # Fails when the budget is not weighed (the run of 11 is granted on the 100 GiB of room), when a booking with no
-        # charge counts nothing (the same), or when the waiters ahead are left out of the budget (the run of 6 is granted).
+    def test_the_charges_of_running_hosts_and_the_run_are_held_under_the_budget(self):
+        # Fails when the budget is not weighed (the run of 11 is granted on the 100 GiB of room), or when a booking with no
+        # charge counts nothing (the same).
         self.fake_proc(100, 1)
         self.book("a", 30, [100])
         over = self.ask_free(11, "over", 100)
         over.wait_for("; 30 of 40 GiB charged to running hosts")
         over.never("took", 3)
         os.killpg(over.proc.pid, signal.SIGKILL)
-        self.ticket("x", 5)
-        six = self.ask_free(6, "six", 100)
-        six.wait_for("waits for 6 GiB")
-        six.never("took", 3)
-        os.killpg(six.proc.pid, signal.SIGKILL)
-        five = self.ask_free(5, "five", 100)
-        five.wait_for("took 5 GiB of 40", 8)
-        five.finish()
+        ten = self.ask_free(10, "ten", 100)
+        ten.wait_for("took 10 GiB of 40", 8)
+        ten.finish()
 
     def hold_file(self, text, age_h=0):
         """The workspace's hold file with `text`, last written age_h hours ago; returns its path."""
@@ -589,6 +611,9 @@ class MemoryTests(unittest.TestCase):
         big.wait_for("waits for 8 GiB")
         path = self.hold_file(f"{os.getpid()}\n")
         big.wait_for("hold: waiting on")
+        deadline = time.time() + LOAD
+        while self.files(r"waiting-.*\.json") and time.time() < deadline:
+            time.sleep(0.05)
         self.assertEqual([], self.files(r"waiting-.*\.json"))
         landing = self.ask_free(1, "landing", 4, EXMOD_HOLD_PID=str(os.getpid()))
         landing.wait_for("took 1 GiB")
