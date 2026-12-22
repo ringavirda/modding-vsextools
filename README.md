@@ -45,7 +45,7 @@ source
 | command | what it does |
 |---|---|
 | `build` | compile the mods for one or more game series |
-| `test` | run the test suites, one lane per game version |
+| `test` | run the test suites, one lane per game version; `test live` runs the live files that carry a `live` key |
 | `format` | rewrite with CSharpier, then dotnet format |
 | `verify` | headless-check shipped assets, no game running |
 | `codes` | regenerate a mod's block-code table |
