@@ -229,6 +229,22 @@ Try-Case 'more' { Run-Worlds @('-World', 'a') }
         self.assertIn("  block iwex:b", got["more"])
         self.assertIn("threw: exmod worlds failed: a", got["more"])
 
+    def test_a_named_log_line_passes_and_any_other_still_fails(self):
+        # Fails if a log loss is not read, excuses every faulting line, or one with no text excuses any.
+        self.world("a.vcdbs")
+        touch(os.path.join(self.worlds, "a.losses.json"), '{"log Discarding column.": "torn save", "log ": "none"}')
+        got = self.run_cases(RUN_STUBS + r"""
+$global:Fake = [pscustomobject]@{ Lines = @('1 [Error] Discarding column.'); Text = (New-Report) }
+Try-Case 'named' { Run-Worlds @('-Record') }
+$global:Fake = [pscustomobject]@{ Lines = @('1 [Error] Discarding column.', '2 [Error] broke'); Text = (New-Report) }
+Try-Case 'more' { Run-Worlds @() }
+""")
+        self.assertIn("  expected log line: Discarding column. (torn save)", got["named"])
+        self.assertIn("1 world(s) ok", got["named"])
+        self.assertIn("  1 error or discard line(s) in the log", got["more"])
+        self.assertIn("  2 [Error] broke", got["more"])
+        self.assertIn("threw: exmod worlds failed: a", got["more"])
+
     def test_a_loss_without_a_reason_stops_the_run_before_any_server(self):
         # Fails if an empty reason is taken as one.
         self.world("a.vcdbs")

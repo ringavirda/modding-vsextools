@@ -31,7 +31,8 @@ function Get-WorldRecordPath($Save) {
 }
 
 # The losses a world is expected to have, from <world>.losses.json beside its save: an object of
-# `<kind> <code>` to the reason. Empty when there is no file; throws when an entry gives no reason.
+# `<kind> <code>`, or `log <text of a faulting log line>`, to the reason. Empty when there is no file; throws
+# when an entry gives no reason.
 function Get-WorldLosses($Save) {
   $losses = @{}
   $path = Join-Path $Save.DirectoryName "$($Save.BaseName).losses.json"
@@ -92,12 +93,21 @@ function Compare-WorldCounts($Record, $Report) {
   return $out
 }
 
-# What a world's run says is wrong: the faulting log lines, the unknown codes $Losses does not name and, when
+# The text of each `log <text>` loss; an entry with no text is left out.
+function Get-WorldLogLosses([hashtable]$Losses) {
+  return @($Losses.Keys | Where-Object { $_ -match '^log \s*\S' } | ForEach-Object { $_.Substring(4) })
+}
+
+# What a world's run says is wrong: the faulting log lines and unknown codes $Losses does not name and, when
 # $Record is given, the counts that differ from it. $Report is $null when the server wrote none. Empty for a
 # world that passes.
 function Get-WorldProblems([string[]]$LogLines, $Report, $Record, [hashtable]$Losses = @{}) {
   $problems = @()
-  $faults = @($LogLines | Where-Object { $_ -match $WorldsLogFaults })
+  $expected = @(Get-WorldLogLosses $Losses)
+  $faults = @($LogLines | Where-Object { $_ -match $WorldsLogFaults } | Where-Object {
+      $line = $_
+      -not @($expected | Where-Object { $line.Contains($_) }).Count
+    })
   if ($faults) { $problems += "$($faults.Count) error or discard line(s) in the log"; $problems += $faults | Select-Object -First 12 }
   if (-not $Report) { return $problems + 'the server wrote no count report' }
   $unknown = @($Report.unknown | Where-Object { -not $Losses.ContainsKey($_) })
@@ -213,6 +223,10 @@ function Invoke-Worlds([string[]]$Argv) {
       foreach ($code in @($report.unknown | Where-Object { $expected.ContainsKey($_) })) {
         Write-Host "  expected loss: $code ($($expected[$code]))"
       }
+      foreach ($text in Get-WorldLogLosses $expected) {
+        if (-not @($run.Lines | Where-Object { $_.Contains($text) })) { continue }
+        Write-Host "  expected log line: $text ($($expected["log $text"]))"
+      }
     }
     if ($problems) {
       foreach ($line in $problems) { Write-Host "  $line" }
@@ -243,7 +257,8 @@ only read. No game client is started.
 A world fails on an [Error] or [Fatal] log line, a block entity the game drops, a code the loaded mods do
 not know, or a count that differs from its record <world>.counts.json beside the save; so does a world with
 no record. A code the world is expected to lose is named in <world>.losses.json beside the save, an object
-of "<block|item> <code>" to the reason, and does not fail it. The log and counts of each world's last run are kept in .game/.worlds-last/<name>.
+of "<block|item> <code>" to the reason, and does not fail it; "log <text>" does the same for the log lines
+holding that text. The log and counts of each world's last run are kept in .game/.worlds-last/<name>.
 
   -Pack      a folder of mod zips to load in place of the built mods
   -World     only these, named by file name without .vcdbs
