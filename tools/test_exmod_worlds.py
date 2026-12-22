@@ -208,6 +208,38 @@ Try-Case 'run' { Run-Worlds @('-Record') }
 """)
         self.assertIn("threw: exmod worlds failed: a, b", got["run"])
 
+    def test_a_named_loss_passes_its_world_and_any_other_fails_it(self):
+        # Fails if the loss file is not read, excuses every unknown code, or excuses another world's.
+        self.world("a.vcdbs")
+        self.world("b.vcdbs")
+        touch(os.path.join(self.worlds, "a.losses.json"), '{"block iwex:a": "older mod"}')
+        got = self.run_cases(RUN_STUBS + r"""
+$global:Fake = [pscustomobject]@{ Lines = @(); Text = (New-Report -Unknown 'block iwex:a') }
+Try-Case 'named' { Run-Worlds @('-Record', '-World', 'a') }
+Try-Case 'other' { Run-Worlds @('-Record', '-World', 'b') }
+Try-Case 'both' { Run-Worlds @('-Record') }
+$global:Fake = [pscustomobject]@{ Lines = @(); Text = (New-Report -Unknown 'block iwex:a', 'block iwex:b') }
+Try-Case 'more' { Run-Worlds @('-World', 'a') }
+""")
+        self.assertIn("  expected loss: block iwex:a (older mod)", got["named"])
+        self.assertIn("1 world(s) ok", got["named"])
+        self.assertIn("threw: exmod worlds failed: b", got["other"])
+        self.assertIn("threw: exmod worlds failed: b", got["both"])
+        self.assertIn("  1 unknown code(s)", got["more"])
+        self.assertIn("  block iwex:b", got["more"])
+        self.assertIn("threw: exmod worlds failed: a", got["more"])
+
+    def test_a_loss_without_a_reason_stops_the_run_before_any_server(self):
+        # Fails if an empty reason is taken as one.
+        self.world("a.vcdbs")
+        touch(os.path.join(self.worlds, "a.losses.json"), '{"block iwex:a": " "}')
+        got = self.run_cases(RUN_STUBS + r"""
+$global:Fake = [pscustomobject]@{ Lines = @(); Text = (New-Report -Unknown 'block iwex:a') }
+Try-Case 'run' { Run-Worlds @('-Record') }
+""")
+        self.assertIn("gives no reason for 'block iwex:a'", got["run"])
+        self.assertNotIn("counted", got["run"])
+
     def test_a_run_boots_on_a_copy_and_leaves_the_save_as_it_was(self):
         # Fails if the server gets the save itself, a companion file or zip is left out, the copy stays
         # read-only, the count command is not sent, or the scratch folder outlives the run.

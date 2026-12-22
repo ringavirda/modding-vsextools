@@ -30,6 +30,19 @@ function Get-WorldRecordPath($Save) {
   return Join-Path $Save.DirectoryName "$($Save.BaseName).counts.json"
 }
 
+# The losses a world is expected to have, from <world>.losses.json beside its save: an object of
+# `<kind> <code>` to the reason. Empty when there is no file; throws when an entry gives no reason.
+function Get-WorldLosses($Save) {
+  $losses = @{}
+  $path = Join-Path $Save.DirectoryName "$($Save.BaseName).losses.json"
+  if (-not (Test-Path -LiteralPath $path)) { return $losses }
+  foreach ($p in (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).PSObject.Properties) {
+    if ([string]::IsNullOrWhiteSpace($p.Value)) { throw "$path gives no reason for '$($p.Name)'." }
+    $losses[$p.Name] = $p.Value
+  }
+  return $losses
+}
+
 # The zips of a -Pack folder; throws when it holds none.
 function Get-WorldPackZips([string]$Dir) {
   if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { throw "-Pack: no folder at $Dir" }
@@ -79,14 +92,15 @@ function Compare-WorldCounts($Record, $Report) {
   return $out
 }
 
-# What a world's run says is wrong: the faulting log lines, the unknown codes and, when $Record is given, the
-# counts that differ from it. $Report is $null when the server wrote none. Empty for a world that passes.
-function Get-WorldProblems([string[]]$LogLines, $Report, $Record) {
+# What a world's run says is wrong: the faulting log lines, the unknown codes $Losses does not name and, when
+# $Record is given, the counts that differ from it. $Report is $null when the server wrote none. Empty for a
+# world that passes.
+function Get-WorldProblems([string[]]$LogLines, $Report, $Record, [hashtable]$Losses = @{}) {
   $problems = @()
   $faults = @($LogLines | Where-Object { $_ -match $WorldsLogFaults })
   if ($faults) { $problems += "$($faults.Count) error or discard line(s) in the log"; $problems += $faults | Select-Object -First 12 }
   if (-not $Report) { return $problems + 'the server wrote no count report' }
-  $unknown = @($Report.unknown)
+  $unknown = @($Report.unknown | Where-Object { -not $Losses.ContainsKey($_) })
   if ($unknown) { $problems += "$($unknown.Count) unknown code(s)"; $problems += $unknown | Select-Object -First 20 }
   if ($Record) {
     $diff = @(Compare-WorldCounts $Record $Report)
@@ -158,6 +172,9 @@ function Invoke-Worlds([string[]]$Argv) {
     return
   }
 
+  $losses = @{}
+  foreach ($save in $saves) { $losses[$save.FullName] = Get-WorldLosses $save }
+
   $stage = @{}
   Invoke-WithBuildLock {
     $live = Build-ScenarioLiveMod
@@ -178,7 +195,8 @@ function Invoke-Worlds([string[]]$Argv) {
     $keep = Join-Path $RepoRoot ".game/.worlds-last/$($save.BaseName)"
     $run = Invoke-WorldCount $save $zips $stage.ModDirs $stage.ServerDir $keep $keepData
     $report = if ($run.Text) { $run.Text | ConvertFrom-Json } else { $null }
-    $problems = @(Get-WorldProblems $run.Lines $report $known)
+    $expected = $losses[$save.FullName]
+    $problems = @(Get-WorldProblems $run.Lines $report $known $expected)
     if ($report) {
       $sums = foreach ($table in $WorldsTables) {
         $total = 0L
@@ -186,6 +204,9 @@ function Invoke-Worlds([string[]]$Argv) {
         "$table $total"
       }
       Write-Host "  columns $($report.columns) (skipped $($report.skipped)), $($sums -join ', ')"
+      foreach ($code in @($report.unknown | Where-Object { $expected.ContainsKey($_) })) {
+        Write-Host "  expected loss: $code ($($expected[$code]))"
+      }
     }
     if ($problems) {
       foreach ($line in $problems) { Write-Host "  $line" }
@@ -215,7 +236,8 @@ only read. No game client is started.
 
 A world fails on an [Error] or [Fatal] log line, a block entity the game drops, a code the loaded mods do
 not know, or a count that differs from its record <world>.counts.json beside the save; so does a world with
-no record. The log and counts of each world's last run are kept in .game/.worlds-last/<name>.
+no record. A code the world is expected to lose is named in <world>.losses.json beside the save, an object
+of "<block|item> <code>" to the reason, and does not fail it. The log and counts of each world's last run are kept in .game/.worlds-last/<name>.
 
   -Pack      a folder of mod zips to load in place of the built mods
   -World     only these, named by file name without .vcdbs
